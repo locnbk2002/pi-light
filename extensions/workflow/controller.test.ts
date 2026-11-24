@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { mkdtempSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +27,9 @@ test('native package leaves one-shot Pi child jobs untouched', () => {
   assert.equal(isOneShotInvocation(['--', '--print']), false);
 });
 
+/** Session naming handlers, installed in every run mode. */
+const NAMING_EVENTS = ['session_start', 'session_tree', 'session_info_changed', 'message_end', 'session_compact', 'turn_end'];
+
 test('one-shot extension factory registers only the virtual controller model and its failover', () => {
   const previous = process.argv;
   try {
@@ -39,7 +43,7 @@ test('one-shot extension factory registers only the virtual controller model and
     } });
     assert.doesNotThrow(() => piLight(untouched as ExtensionAPI));
     assert.deepEqual(registered.map(({ provider, id }) => ({ provider, id })), [{ provider: VIRTUAL_CONTROLLER.provider, id: VIRTUAL_CONTROLLER.id }]);
-    assert.deepEqual(events, ['agent_before_settle', 'agent_settled', 'session_start', 'message_end'], 'only the shared settle-time failover and session titling');
+    assert.deepEqual(events, ['agent_before_settle', 'agent_settled', ...NAMING_EVENTS], 'only the shared settle-time failover and session naming');
   } finally { process.argv = previous; }
 });
 
@@ -75,7 +79,7 @@ test('herdr subagent panes keep their requested model and default to the control
     process.env.PI_SUBAGENT_ID = 'ab12cd34';
     const virtual = `${VIRTUAL_CONTROLLER.provider}/${VIRTUAL_CONTROLLER.id}`;
     const unpinned = await run(['--session', 's.jsonl', '@task.md'], { provider: 'openai-codex', id: 'gpt-6.1-sol' });
-    const events = ['agent_before_settle', 'agent_settled', 'session_start', 'message_end'];
+    const events = ['agent_before_settle', 'agent_settled', ...NAMING_EVENTS];
     assert.deepEqual(unpinned, { registered: [virtual], selected: [virtual], thinking: [], events });
     const pinned = await run(['--session', 's.jsonl', '--model', 'openai-codex/gpt-6-astra', '@task.md'], { provider: 'openai-codex', id: 'gpt-6-astra' });
     assert.deepEqual(pinned, { registered: [virtual], selected: [], thinking: [], events }, 'a requested model is never overridden');
@@ -584,8 +588,11 @@ test('reviewer: a picked model outside a single-family configured list reviews t
   }
 });
 
-test('session titling names an unnamed session once from its first user message and keeps a user-set name', async () => {
+test('session titling names an unnamed session from its first user message and keeps a user-set name', async () => {
   const previous = process.argv;
+  const previousDir = process.env.PI_CODING_AGENT_DIR;
+  // Title files go to a scratch profile, never the user's.
+  process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), 'pi-light-titling-'));
   try {
     process.argv = [previous[0], previous[1], '-p'];
     const run = async (existing: string | undefined) => {
@@ -597,11 +604,12 @@ test('session titling names an unnamed session once from its first user message 
         if (key === 'on') return (event: string, handler: (event: unknown, ctx: unknown) => unknown) => { if (!handlers[event]) handlers[event] = handler; };
         if (key === 'getSessionName') return () => name;
         if (key === 'setSessionName') return (value: string) => { name = value; };
+        if (key === 'appendEntry') return () => {};
         throw new Error(`unexpected API ${String(key)}`);
       } });
       piLight(api as ExtensionAPI);
       const ctx = {
-        sessionManager: { getSessionId: () => 's1' },
+        sessionManager: { getSessionId: () => 's1', getEntries: () => [], getBranch: () => [] },
         modelRegistry: {
           find: (provider: string, id: string) => ({ provider, id }),
           hasConfiguredAuth: () => true,
@@ -620,5 +628,8 @@ test('session titling names an unnamed session once from its first user message 
     };
     assert.deepEqual(await run(undefined), { name: 'Add session titles', calls: ['claude-haiku-5-5'] });
     assert.deepEqual(await run('my name'), { name: 'my name', calls: [] });
-  } finally { process.argv = previous; }
+  } finally {
+    process.argv = previous;
+    if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previousDir;
+  }
 });

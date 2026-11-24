@@ -53,10 +53,12 @@ describe("child env: perRunExports", () => {
       id: "abc",
       name: "Worker",
       sessionFile: "/s.jsonl",
+      parentSessionId: "parent/1",
       autoExit: false,
       denyTools: [],
       env: { PI_CODING_AGENT_DIR: "/p" },
     });
+    assert.ok(lines.includes("export PI_LIGHT_PARENT_TITLE_FILE='/p/pi-light/session-titles/parent_1.txt'"));
     assert.ok(lines.includes("unset PI_SUBAGENT_PARENT_SESSION PI_AGENT_ROUTER_PARENT_SESSION_ID"));
     assert.ok(lines.includes("export PI_SUBAGENT_AUTO_EXIT=0"));
     assert.ok(lines.includes("export PI_DENY_TOOLS=''"));
@@ -71,6 +73,7 @@ describe("child env: launch scripts", () => {
     const fx = fixture();
     const script = scriptOf(buildLaunchPlan({ name: "W", task: "t" }, null, fx.ctx));
     assert.match(script, /^export PI_SUBAGENT_AUTO_EXIT=0$/m);
+    assert.match(script, /^export PI_LIGHT_PARENT_TITLE_FILE='.*\/pi-light\/session-titles\/[^/]+\.txt'$/m);
     assert.match(script, /^unset PI_SUBAGENT_PARENT_SESSION PI_AGENT_ROUTER_PARENT_SESSION_ID$/m);
   });
 

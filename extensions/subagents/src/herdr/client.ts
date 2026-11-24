@@ -32,6 +32,15 @@ export interface PaneStartResult {
   tabId: string;
 }
 
+export interface TabInfo {
+  tab_id: string;
+  /** herdr's internal tab counter, not the position shown in the tab bar. */
+  number?: number;
+  /** Custom label, or the tab's position while it has none. */
+  label?: string;
+  [key: string]: unknown;
+}
+
 export interface PingResult {
   ok: boolean;
   version?: string | null;
@@ -74,6 +83,9 @@ export interface HerdrClient {
   }): Promise<PaneStartResult>;
   paneRename(paneId: string, label: string): Promise<void>;
   paneGet(paneId: string): Promise<PaneInfo | null>;
+  /** Tabs of a workspace in tab-bar order. */
+  tabList(workspaceId: string): Promise<TabInfo[]>;
+  tabRename(tabId: string, label: string): Promise<void>;
   paneRead(paneId: string, lines: number, signal?: AbortSignal): Promise<string | null>;
   paneList(): Promise<PaneInfo[]>;
   paneClose(paneId: string): Promise<void>;
@@ -295,6 +307,16 @@ export function createHerdrClient(opts?: { exec?: ExecFn; bin?: string }): Herdr
         if (error instanceof HerdrError && error.code === "pane_not_found") return null;
         throw error;
       }
+    },
+
+    async tabList(workspaceId) {
+      const result = await execHerdrJson<{ tabs?: TabInfo[] }>(["tab", "list", "--workspace", workspaceId]);
+      return result.tabs ?? [];
+    },
+
+    async tabRename(tabId, label) {
+      // Like paneRename: success is exit 0, the output shape is not relied upon.
+      await execHerdr(["tab", "rename", tabId, label]);
     },
 
     async paneRead(paneId, lines, signal) {

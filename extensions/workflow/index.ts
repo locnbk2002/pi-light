@@ -10,7 +10,11 @@ import { EFFORT_INSTRUCTION, EFFORT_SECTION, judgeEffort, judgeInput, registryJu
 import { innerExplicitLevel, planSubagentEffort, type SubagentEffortPlan } from './subagent-effort.ts';
 import { Cooldowns, isLimitOrCapacityError, loadModelChains, modelConfigPath, modelFamily, planCandidates, reviewerModel, routeController, sessionChain, splitModel,
   VIRTUAL_CONTROLLER, type ControllerRouteDecision, type ModelConfig } from './model-fallback.ts';
-import { generateTitle, messageText } from './session-title.ts';
+import { installSessionNaming } from './session-naming.ts';
+import { createHerdrNaming } from './herdr-naming.ts';
+import { createHerdrClient } from '../subagents/src/herdr/client.ts';
+import { PARENT_TITLE_ENV } from '../../lib/session-title-file.ts';
+import { join } from 'node:path';
 import type { SessionTitleSettings } from './model-fallback.ts';
 import { ACCOUNT_PROVIDER, accountFailureKind, accountsDir, BRIDGE_PROVIDER, ClaudeAccountRouter, safeToReplay } from './claude-account-routing.ts';
 
@@ -184,31 +188,23 @@ function createSettleFailover(controllerChain: () => readonly string[], cooldown
 }
 
 /**
- * Name each unnamed session from its first user message with a small model, in the background. A name set
- * meanwhile (by the user or another session) is kept; a failure leaves Pi's default (the first message).
+ * Session names: a small model titles each session in the background and keeps the title current; subagents
+ * are named `{Parent title} > {Child title}`; inside herdr the tab (and a subagent's pane) follows the name.
+ * One-shot runs (headless children) skip herdr: they inherit the controller's herdr pane variables.
  */
 function installSessionTitle(pi: ExtensionAPI, settings: SessionTitleSettings): void {
-  if (!settings.enabled) return;
-  const cooldowns = new Cooldowns();
-  let sessionId: string | undefined;
-  let attempted = false;
-  pi.on('session_start', (_event, ctx) => {
-    sessionId = ctx.sessionManager.getSessionId();
-    attempted = false;
-  });
-  pi.on('message_end', (event, ctx) => {
-    if (attempted || event.message.role !== 'user' || pi.getSessionName()) return;
-    const text = messageText(event.message.content);
-    if (!text.trim()) return;
-    attempted = true;
-    const owner = ctx.sessionManager.getSessionId();
-    void generateTitle({ text, settings, call: registryJudgeCall(ctx.modelRegistry), cooldowns,
-      isAvailable: model => modelAvailable(ctx, model), redact: providerErrorSummary })
-      .then(result => {
-        if (!result.title || (sessionId && owner !== sessionId) || pi.getSessionName()) return;
-        pi.setSessionName(result.title);
-      })
-      .catch(() => {});
+  const agentDir = getAgentDir();
+  const paneId = isOneShotInvocation() ? undefined : process.env.HERDR_PANE_ID || undefined;
+  installSessionNaming(pi, {
+    settings,
+    callFor: ctx => registryJudgeCall(ctx.modelRegistry),
+    isAvailable: modelAvailable,
+    redact: providerErrorSummary,
+    agentDir,
+    parentTitleFile: process.env[PARENT_TITLE_ENV] || undefined,
+    herdr: paneId ? createHerdrNaming({ client: createHerdrClient(), paneId, isSubagent: isHerdrSubagentChild(),
+      defaultPaneLabel: process.env.PI_SUBAGENT_NAME || undefined,
+      stateDir: join(agentDir, 'pi-light', 'herdr-tabs') }) : undefined,
   });
 }
 

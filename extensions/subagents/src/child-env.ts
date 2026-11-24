@@ -8,6 +8,7 @@
 // child's permission asks to some other session are unset.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { PARENT_TITLE_ENV, titleFilePath } from "../../../lib/session-title-file.ts";
 
 
 /** Single-quote a value for bash. */
@@ -20,6 +21,8 @@ export interface PerRunEnv {
   name: string;
   agent?: string;
   sessionFile: string;
+  /** Launching session's id: the child reads that session's title file for its name prefix. */
+  parentSessionId: string;
   autoExit: boolean;
   denyTools: Iterable<string>;
   /** Parent environment (normally process.env). */
@@ -54,6 +57,7 @@ export function perRunExports(run: PerRunEnv): string[] {
     `export PI_SUBAGENT_AGENT=${shellEscape(run.agent ?? "")}`,
     `export PI_SUBAGENT_SESSION=${shellEscape(run.sessionFile)}`,
     `export PI_SUBAGENT_AUTO_EXIT=${run.autoExit ? "1" : "0"}`,
+    `export ${PARENT_TITLE_ENV}=${shellEscape(titleFilePath(parentAgentDir(run.env), run.parentSessionId))}`,
     `export PI_DENY_TOOLS=${shellEscape([...run.denyTools].join(","))}`,
     ...KIT_ENV_KEYS.map((key) => (run.env[key] ? `export ${key}=${shellEscape(run.env[key]!)}` : `unset ${key}`)),
   ];
