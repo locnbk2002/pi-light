@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { emitHerdrBlocked, HERDR_BLOCKED_CHANNEL, herdrLabel } from '../../lib/herdr-blocked.ts';
 
 /**
  * Bridges @gotgenes/pi-permission-system prompts to herdr's Pi integration, so a pane waiting on a
@@ -13,20 +14,16 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
  */
 export const UI_PROMPT_CHANNEL = 'permissions:ui_prompt';
 export const DECISION_CHANNEL = 'permissions:decision';
-export const HERDR_BLOCKED_CHANNEL = 'herdr:blocked';
-const LABEL_MAX = 120;
+export { HERDR_BLOCKED_CHANNEL };
 
 export function promptLabel(event: { surface?: unknown; value?: unknown }): string {
   const parts = [event.surface, event.value].filter((part): part is string => typeof part === 'string' && part.length > 0);
-  const label = `Permission: ${parts.join(': ') || 'approval needed'}`.replace(/\s+/g, ' ');
-  return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX - 1)}…` : label;
+  return herdrLabel(`Permission: ${parts.join(': ') || 'approval needed'}`);
 }
 
 export function registerPermissionBridge(pi: Pick<ExtensionAPI, 'events' | 'on'>): void {
   const open = new Set<string>();
-  const emit = (data: { active: boolean; label?: string }) => {
-    try { pi.events.emit(HERDR_BLOCKED_CHANNEL, data); } catch { /* status is best-effort */ }
-  };
+  const emit = (data: { active: boolean; label?: string }) => emitHerdrBlocked(pi, data);
 
   pi.events.on(UI_PROMPT_CHANNEL, raw => {
     const event = (raw ?? {}) as { requestId?: unknown; surface?: unknown; value?: unknown };

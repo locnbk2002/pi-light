@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { withHerdrBlocked } from '../../lib/herdr-blocked.ts';
 import { isChildRun } from '../../lib/run-mode.ts';
 import { applyPlan, describePlan, planSetup } from './setup.mjs';
 
@@ -18,7 +19,7 @@ export function registerSetupCommand(pi: ExtensionAPI): void {
       const plan = planSetup();
       const summary = describePlan(plan);
       if (flags.includes('--dry-run') || !plan.steps.length) { ctx.ui.notify(summary, 'info'); return; }
-      if (!ctx.hasUI || !await ctx.ui.confirm('Apply pi-light setup?', summary)) { ctx.ui.notify('Setup cancelled.', 'info'); return; }
+      if (!ctx.hasUI || !await withHerdrBlocked(pi, 'Apply pi-light setup?', () => ctx.ui.confirm('Apply pi-light setup?', summary))) { ctx.ui.notify('Setup cancelled.', 'info'); return; }
       const log: string[] = [];
       const ok = await applyPlan(plan, async (cmd: string, cmdArgs: string[]) => {
         ctx.ui.setStatus('pi-light-setup', `setup: ${cmd} ${cmdArgs.slice(0, 2).join(' ')}`);

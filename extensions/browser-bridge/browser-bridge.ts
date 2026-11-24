@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { ensurePairingSecret, pairingProof } from "./browser-relay.mjs";
 import { Type } from "typebox";
+import { withHerdrBlocked } from "../../lib/herdr-blocked.ts";
 import { ACTIONS, BOUND_TAB, type BrowserAction, type ControlledTab, KEYS, MAX_CODE, MAX_FILL, MAX_MESSAGE_BYTES, MAX_SCREENSHOT_MESSAGE_BYTES, MAX_WAIT_MS, isMutation, needsConfirmation, needsTab, record, validTabs, validateAction } from "./browser-policy.js";
 
 type Pending = { action: BrowserAction["action"]; generation?: string; resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -265,7 +266,7 @@ export function registerBrowserTools(pi: any, options: { unattendedOrigins?: Rea
     if (!ctx.hasUI || ctx.mode !== "tui") throw new Error("The browser pairing secret requires the local TUI");
     const secret = bridge.pairingSecret();
     // Dialog body stays local; never append the secret to session/model messages.
-    await ctx.ui.confirm("Pi Light browser pairing", `Paste this pairing secret once into the Pi Light add-on options in each browser profile:\n${secret}\nEvery Pi session then shares that browser; no per-session token is needed. Do not paste it into chat.`);
+    await withHerdrBlocked(pi, "Browser pairing", () => ctx.ui.confirm("Pi Light browser pairing", `Paste this pairing secret once into the Pi Light add-on options in each browser profile:\n${secret}\nEvery Pi session then shares that browser; no per-session token is needed. Do not paste it into chat.`));
     await bridge.start();
     await bridge.waitForBrowser(BROWSER_WAIT_MS);
     ctx.ui.notify(bridge.status, "info");
@@ -302,7 +303,8 @@ export function registerBrowserTools(pi: any, options: { unattendedOrigins?: Rea
         if (!ctx.hasUI || ctx.mode !== "tui") throw new Error("This browser action requires local interactive confirmation");
         const where = target ? `${target.name} (${target.kind}) ${target.origin}` : "new tab";
         const risk = mutation ? "Page scripts may send data or navigate as a consequence." : "Page console text can contain private data (tokens, form values) and will be sent to the model.";
-        if (!await ctx.ui.confirm("Allow browser action?", `${where}\n${JSON.stringify(action, null, 1)}\n${risk}`, { signal })) throw new Error("Browser action declined");
+        const allowed = await withHerdrBlocked(pi, `Allow browser ${action.action}? ${where}`, () => ctx.ui.confirm("Allow browser action?", `${where}\n${JSON.stringify(action, null, 1)}\n${risk}`, { signal }));
+        if (!allowed) throw new Error("Browser action declined");
       }
       const result = record(await bridge.request(action, target, signal));
       if (action.action === "screenshot") {
