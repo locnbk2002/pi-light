@@ -84,6 +84,8 @@ const MAX_CHAIN = 8;
 const EFFORT_KEYS = ['effort', 'judge'] as const;
 /** Key owned by Claude account rotation; parsed separately, off unless explicitly enabled. */
 const ACCOUNTS_KEY = 'claudeAccounts';
+/** Key owned by session titling; parsed separately so it can never reset the chains above. */
+const TITLE_KEY = 'sessionTitle';
 
 function asObject(raw: unknown, what: string): Record<string, unknown> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${what} must be an object`);
@@ -126,8 +128,8 @@ export function parseModelChains(raw: unknown): ModelChains {
   const input = asObject(raw, 'top level');
   for (const key of Object.keys(input)) {
     if (LEGACY_ROLES.includes(key)) continue;
-    if (key !== 'providers' && key !== ACCOUNTS_KEY && !ROLES.includes(key as FallbackRole) && !(EFFORT_KEYS as readonly string[]).includes(key)) {
-      throw new Error(`unknown key "${key.slice(0, 40)}" (allowed: ${ROLES.join(', ')}, providers, ${EFFORT_KEYS.join(', ')}, ${ACCOUNTS_KEY})`);
+    if (key !== 'providers' && key !== ACCOUNTS_KEY && key !== TITLE_KEY && !ROLES.includes(key as FallbackRole) && !(EFFORT_KEYS as readonly string[]).includes(key)) {
+      throw new Error(`unknown key "${key.slice(0, 40)}" (allowed: ${ROLES.join(', ')}, providers, ${EFFORT_KEYS.join(', ')}, ${ACCOUNTS_KEY}, ${TITLE_KEY})`);
     }
   }
   const providers = parseProviders(input);
@@ -188,6 +190,38 @@ export function parseEffortSettings(raw: unknown): { effort: EffortSettings; err
   }
 }
 
+export interface SessionTitleSettings {
+  enabled: boolean;
+  /** One total deadline for the whole title-model chain. */
+  timeoutMs: number;
+  /** Ordered title models, provider renames applied. */
+  models: readonly string[];
+}
+export const DEFAULT_SESSION_TITLE: SessionTitleSettings = Object.freeze({
+  enabled: true, timeoutMs: 15_000, models: DEFAULT_EFFORT.judge,
+});
+const TITLE_OFF: SessionTitleSettings = Object.freeze({ ...DEFAULT_SESSION_TITLE, enabled: false });
+
+/**
+ * Session title settings, failing closed: any invalid value turns titling off, and enabled:false always wins.
+ * `{ "sessionTitle": { "enabled": true, "timeoutMs": 15000, "models": ["provider/model", ...] } }`.
+ */
+export function parseSessionTitleSettings(raw: unknown): { sessionTitle: SessionTitleSettings; error?: string } {
+  try {
+    const input = asObject(raw, 'top level');
+    const block = TITLE_KEY in input ? asObject(input[TITLE_KEY], TITLE_KEY) : {};
+    if (block.enabled === false) return { sessionTitle: TITLE_OFF };
+    for (const key of Object.keys(block)) if (!['enabled', 'timeoutMs', 'models'].includes(key)) throw new Error(`unknown ${TITLE_KEY} key "${key.slice(0, 40)}"`);
+    if ('enabled' in block && block.enabled !== true) throw new Error(`${TITLE_KEY}.enabled must be true or false`);
+    const timeoutMs = 'timeoutMs' in block ? block.timeoutMs : DEFAULT_SESSION_TITLE.timeoutMs;
+    if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) throw new Error(`${TITLE_KEY}.timeoutMs must be an integer from 1000 to 60000`);
+    const models = renameChain(`${TITLE_KEY}.models`, 'models' in block ? parseChain(`${TITLE_KEY}.models`, block.models) : DEFAULT_SESSION_TITLE.models, parseProviders(input));
+    return { sessionTitle: Object.freeze({ enabled: true, timeoutMs, models }) };
+  } catch (error) {
+    return { sessionTitle: TITLE_OFF, error: error instanceof Error ? error.message : 'invalid' };
+  }
+}
+
 export interface ClaudeAccountSettings {
   enabled: boolean;
   /** Account name -> model id patterns it serves; absent means every account serves every model. */
@@ -236,6 +270,9 @@ export interface ModelConfig {
   claudeAccounts: ClaudeAccountSettings;
   /** Claude account settings problem; rotation is off. */
   claudeAccountsError?: string;
+  sessionTitle: SessionTitleSettings;
+  /** Session title settings problem; titling is off. */
+  sessionTitleError?: string;
 }
 
 /**
@@ -247,12 +284,12 @@ export function loadModelChains(path = modelConfigPath()): ModelConfig {
   const failed = (reason: string, chains: string, effort = reason): ModelConfig => ({
     chains: DEFAULT_CHAINS, error: `Pi Light model override ${path} is ${chains}; using default fallback lists.`,
     effort: DISABLED_EFFORT, effortError: `Pi Light model override ${path} is ${effort}; effort judging is disabled.`,
-    claudeAccounts: ACCOUNTS_OFF,
+    claudeAccounts: ACCOUNTS_OFF, sessionTitle: TITLE_OFF,
   });
   let text: string;
   try { text = readFileSync(path, 'utf8'); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { chains: DEFAULT_CHAINS, effort: DEFAULT_EFFORT, claudeAccounts: ACCOUNTS_OFF };
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { chains: DEFAULT_CHAINS, effort: DEFAULT_EFFORT, claudeAccounts: ACCOUNTS_OFF, sessionTitle: DEFAULT_SESSION_TITLE };
     return failed('unreadable', 'unreadable');
   }
   let raw: unknown;
@@ -263,7 +300,7 @@ export function loadModelChains(path = modelConfigPath()): ModelConfig {
     const reason = `invalid (${error instanceof SyntaxError ? 'invalid JSON' : error instanceof Error ? error.message : 'invalid'})`;
     return failed(reason, reason);
   }
-  const config: ModelConfig = { chains: DEFAULT_CHAINS, effort: DEFAULT_EFFORT, claudeAccounts: ACCOUNTS_OFF };
+  const config: ModelConfig = { chains: DEFAULT_CHAINS, effort: DEFAULT_EFFORT, claudeAccounts: ACCOUNTS_OFF, sessionTitle: DEFAULT_SESSION_TITLE };
   try { config.chains = parseModelChains(raw); }
   catch (error) {
     config.error = `Pi Light model override ${path} is invalid (${error instanceof Error ? error.message : 'invalid'}); using default fallback lists.`;
@@ -274,6 +311,9 @@ export function loadModelChains(path = modelConfigPath()): ModelConfig {
   const accounts = parseClaudeAccountSettings(raw);
   config.claudeAccounts = accounts.claudeAccounts;
   if (accounts.error) config.claudeAccountsError = `Pi Light model override ${path} has invalid claudeAccounts settings (${accounts.error}); Claude account rotation is off.`;
+  const title = parseSessionTitleSettings(raw);
+  config.sessionTitle = title.sessionTitle;
+  if (title.error) config.sessionTitleError = `Pi Light model override ${path} has invalid sessionTitle settings (${title.error}); session titling is off.`;
   return config;
 }
 

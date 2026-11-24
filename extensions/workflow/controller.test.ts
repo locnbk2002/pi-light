@@ -39,7 +39,7 @@ test('one-shot extension factory registers only the virtual controller model and
     } });
     assert.doesNotThrow(() => piLight(untouched as ExtensionAPI));
     assert.deepEqual(registered.map(({ provider, id }) => ({ provider, id })), [{ provider: VIRTUAL_CONTROLLER.provider, id: VIRTUAL_CONTROLLER.id }]);
-    assert.deepEqual(events, ['agent_before_settle', 'agent_settled'], 'only the shared settle-time failover');
+    assert.deepEqual(events, ['agent_before_settle', 'agent_settled', 'session_start', 'message_end'], 'only the shared settle-time failover and session titling');
   } finally { process.argv = previous; }
 });
 
@@ -75,7 +75,7 @@ test('herdr subagent panes keep their requested model and default to the control
     process.env.PI_SUBAGENT_ID = 'ab12cd34';
     const virtual = `${VIRTUAL_CONTROLLER.provider}/${VIRTUAL_CONTROLLER.id}`;
     const unpinned = await run(['--session', 's.jsonl', '@task.md'], { provider: 'openai-codex', id: 'gpt-6.1-sol' });
-    const events = ['agent_before_settle', 'agent_settled', 'session_start'];
+    const events = ['agent_before_settle', 'agent_settled', 'session_start', 'message_end'];
     assert.deepEqual(unpinned, { registered: [virtual], selected: [virtual], thinking: [], events });
     const pinned = await run(['--session', 's.jsonl', '--model', 'openai-codex/gpt-6-astra', '@task.md'], { provider: 'openai-codex', id: 'gpt-6-astra' });
     assert.deepEqual(pinned, { registered: [virtual], selected: [], thinking: [], events }, 'a requested model is never overridden');
@@ -582,4 +582,43 @@ test('reviewer: a picked model outside a single-family configured list reviews t
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('session titling names an unnamed session once from its first user message and keeps a user-set name', async () => {
+  const previous = process.argv;
+  try {
+    process.argv = [previous[0], previous[1], '-p'];
+    const run = async (existing: string | undefined) => {
+      let name = existing;
+      const calls: string[] = [];
+      const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
+      const api = new Proxy({}, { get(_target, key) {
+        if (key === 'registerVirtualModel') return () => {};
+        if (key === 'on') return (event: string, handler: (event: unknown, ctx: unknown) => unknown) => { if (!handlers[event]) handlers[event] = handler; };
+        if (key === 'getSessionName') return () => name;
+        if (key === 'setSessionName') return (value: string) => { name = value; };
+        throw new Error(`unexpected API ${String(key)}`);
+      } });
+      piLight(api as ExtensionAPI);
+      const ctx = {
+        sessionManager: { getSessionId: () => 's1' },
+        modelRegistry: {
+          find: (provider: string, id: string) => ({ provider, id }),
+          hasConfiguredAuth: () => true,
+          streamSimple: (model: { id: string }) => {
+            calls.push(model.id);
+            return { result: async () => ({ content: [{ type: 'text', text: '{"title":"Add session titles"}' }], stopReason: 'stop' }) };
+          },
+        },
+      };
+      await handlers.session_start({}, ctx);
+      await handlers.message_end({ message: { role: 'assistant', content: [] } }, ctx);
+      await handlers.message_end({ message: { role: 'user', content: 'pi should name sessions with a small model' } }, ctx);
+      await handlers.message_end({ message: { role: 'user', content: 'second message' } }, ctx);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return { name, calls };
+    };
+    assert.deepEqual(await run(undefined), { name: 'Add session titles', calls: ['claude-haiku-5-5'] });
+    assert.deepEqual(await run('my name'), { name: 'my name', calls: [] });
+  } finally { process.argv = previous; }
 });

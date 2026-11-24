@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Cooldowns, DEFAULT_CHAINS, sessionChain, DEFAULT_EFFORT, isLimitOrCapacityError, loadModelChains, modelFamily, parseEffortSettings, parseModelChains, planCandidates,
+import { Cooldowns, DEFAULT_CHAINS, sessionChain, DEFAULT_EFFORT, DEFAULT_SESSION_TITLE, isLimitOrCapacityError, loadModelChains, modelFamily, parseEffortSettings, parseModelChains, planCandidates,
   reviewerModel, routeController } from './model-fallback.ts';
 
 const OPUS = 'anthropic/claude-opus-5-5';
@@ -53,7 +53,7 @@ test('override file: missing uses defaults silently; invalid notifies without ec
   const folder = await mkdtemp(join(tmpdir(), 'pi-light-models-'));
   try {
     const path = join(folder, 'pi-light-models.json');
-    assert.deepEqual(loadModelChains(path), { chains: DEFAULT_CHAINS, effort: DEFAULT_EFFORT, claudeAccounts: { enabled: false } });
+    assert.deepEqual(loadModelChains(path), { chains: DEFAULT_CHAINS, effort: DEFAULT_EFFORT, claudeAccounts: { enabled: false }, sessionTitle: DEFAULT_SESSION_TITLE });
     await writeFile(path, '{"controller": ["secret-looking-value"');
     let loaded = loadModelChains(path);
     assert.equal(loaded.chains, DEFAULT_CHAINS);
@@ -67,7 +67,7 @@ test('override file: missing uses defaults silently; invalid notifies without ec
     assert.match(loaded.error!, /provider\/model/);
     assert.equal(loaded.error!.includes('secret-looking-value'), false);
     await writeFile(path, JSON.stringify({ controller: [SOL] }));
-    assert.deepEqual(loadModelChains(path), { chains: { controller: [SOL] }, effort: DEFAULT_EFFORT, claudeAccounts: { enabled: false } });
+    assert.deepEqual(loadModelChains(path), { chains: { controller: [SOL] }, effort: DEFAULT_EFFORT, claudeAccounts: { enabled: false }, sessionTitle: DEFAULT_SESSION_TITLE });
     await writeFile(path, JSON.stringify({ claudeAccounts: { enabled: true } }));
     assert.deepEqual(loadModelChains(path).claudeAccounts, { enabled: true });
     await writeFile(path, JSON.stringify({ claudeAccounts: { enabled: 1 } }));

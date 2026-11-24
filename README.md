@@ -17,6 +17,7 @@ The package root is the workflow core. Each feature is its own extension under `
 - **Stage routing (in `pi-light-kit`).** Opus is the controller by default; `/model` picks another for one session. With the kit installed, each request is routed as advice, brainstorm, plan or implement and mapped to a stage skill; the agent only edits files when you ask for an implementation. The `route_task` tool, the request binding and the `locbt_workflow` prompt section moved from pi-light to the kit.
 - **Advisors.** Advice comes from subagents: spawn `counsel` for autonomous counsel and `advisor` for an interactive interview (herdr only). A cross-family review is a `subagent` call on the other-family model. Both agent definitions ship in `agents/` (`counsel.md`, `advisor.md`) and use `claude-mythos-5-2`.
 - **Effort judge.** A small model picks the reasoning effort (low to xhigh) for each subagent spawn, judging how open-ended the task is. The controller's own effort uses Pi's built-in thinking level (`/thinking`, `Shift+Tab`, `--thinking`); pi-light needs no effort extension. See Effort judge below.
+- **Session titles.** A small model names each unnamed session from its first user message, so `/resume` shows a readable title instead of a raw prompt or a subagent's role and handoff boilerplate. See Session titles below.
 - **Model fallback.** When a provider limit is hit, the controller falls back from Opus to Sol.
 - **Cross-family review.** Reviews of the controller's own work run on a model from another vendor family: an Opus-written change is reviewed by Sol (and by Opus if Sol wrote it). pi-light names that model to the kit's routing policy, which tells the controller to pass it explicitly when it delegates a review subagent.
 - **Browser bridge.** A Chromium add-on (Brave, Chromium, Chrome, Edge) lets every running Pi session open and drive its own tabs in your signed-in browser at the same time, and use a tab you bind with the toolbar button. You pair each browser profile once; there is no per-session token. Opening a tab runs without asking. On the tab you bound, clicks, typing, key presses, navigation, scripts and console reads ask each time; on tabs Pi opened, later actions run without asking (see Browser tool below).
@@ -160,6 +161,18 @@ Settings live in the same `~/.pi/agent/pi-light-models.json` (all optional; defa
 ```
 
 `"effort": { "enabled": false }` turns the judge off: no judge requests, no judged levels and no effort labels. The precedence repairs stay on, so an explicit `:level` still beats an agent definition's `thinking:`, and a definition with only `thinking:` still reaches the child. Invalid effort or judge settings, including `null` values, also turn the judge off (with a warning), and never change the controller list.
+
+## Session titles
+
+After the first user message of a session that has no name, pi-light asks a small model for a 3-7 word title in the background and sets it as the session name (the one `/resume` shows). This runs in the controller and in every subagent child (herdr panes and background children); for a subagent task the model reads from its `solutionSpace:` line on, skipping the role block. A name you set with `/name` or `--name` is never replaced. A timeout, provider error or unreadable reply leaves the session unnamed, so Pi shows the first message as before; nothing blocks the prompt.
+
+Defaults, overridable in `~/.pi/agent/pi-light-models.json` (provider renames apply to `models`):
+
+```json
+{ "sessionTitle": { "enabled": true, "timeoutMs": 15000, "models": ["anthropic/claude-haiku-5-5", "openai-codex/gpt-5.6-luna"] } }
+```
+
+`"sessionTitle": { "enabled": false }` turns titling off. Invalid settings also turn it off, with a warning.
 
 ## Claude account rotation
 

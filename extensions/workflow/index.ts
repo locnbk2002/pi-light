@@ -10,6 +10,8 @@ import { EFFORT_INSTRUCTION, EFFORT_SECTION, judgeEffort, judgeInput, registryJu
 import { innerExplicitLevel, planSubagentEffort, type SubagentEffortPlan } from './subagent-effort.ts';
 import { Cooldowns, isLimitOrCapacityError, loadModelChains, modelConfigPath, modelFamily, planCandidates, reviewerModel, routeController, sessionChain, splitModel,
   VIRTUAL_CONTROLLER, type ControllerRouteDecision, type ModelConfig } from './model-fallback.ts';
+import { generateTitle, messageText } from './session-title.ts';
+import type { SessionTitleSettings } from './model-fallback.ts';
 import { ACCOUNT_PROVIDER, accountFailureKind, accountsDir, BRIDGE_PROVIDER, ClaudeAccountRouter, safeToReplay } from './claude-account-routing.ts';
 
 type ModelLike = { provider: string; id: string } | undefined;
@@ -181,6 +183,35 @@ function createSettleFailover(controllerChain: () => readonly string[], cooldown
   };
 }
 
+/**
+ * Name each unnamed session from its first user message with a small model, in the background. A name set
+ * meanwhile (by the user or another session) is kept; a failure leaves Pi's default (the first message).
+ */
+function installSessionTitle(pi: ExtensionAPI, settings: SessionTitleSettings): void {
+  if (!settings.enabled) return;
+  const cooldowns = new Cooldowns();
+  let sessionId: string | undefined;
+  let attempted = false;
+  pi.on('session_start', (_event, ctx) => {
+    sessionId = ctx.sessionManager.getSessionId();
+    attempted = false;
+  });
+  pi.on('message_end', (event, ctx) => {
+    if (attempted || event.message.role !== 'user' || pi.getSessionName()) return;
+    const text = messageText(event.message.content);
+    if (!text.trim()) return;
+    attempted = true;
+    const owner = ctx.sessionManager.getSessionId();
+    void generateTitle({ text, settings, call: registryJudgeCall(ctx.modelRegistry), cooldowns,
+      isAvailable: model => modelAvailable(ctx, model), redact: providerErrorSummary })
+      .then(result => {
+        if (!result.title || (sessionId && owner !== sessionId) || pi.getSessionName()) return;
+        pi.setSessionName(result.title);
+      })
+      .catch(() => {});
+  });
+}
+
 function createAccounts(config: ModelConfig): ClaudeAccountRouter | undefined {
   return config.claudeAccounts.enabled
     ? new ClaudeAccountRouter(accountsDir(getAgentDir()), undefined, undefined, config.claudeAccounts.models) : undefined;
@@ -221,6 +252,7 @@ export default function piLight(pi: ExtensionAPI): void {
     const childFailover = createSettleFailover(() => config.chains.controller, childCooldowns, childAccounts);
     pi.on('agent_before_settle', (event, ctx) => childFailover.beforeSettle(event, ctx));
     pi.on('agent_settled', () => childFailover.reset());
+    installSessionTitle(pi, config.sessionTitle);
     if (childAccounts || herdrChild) {
       pi.on('session_start', async (_event, ctx) => {
         if (childAccounts) {
@@ -244,6 +276,8 @@ export default function piLight(pi: ExtensionAPI): void {
   let modelNotice = models.error;
   let effortNotice = models.effortError;
   let accountsNotice = models.claudeAccountsError;
+  let titleNotice = models.sessionTitleError;
+  installSessionTitle(pi, models.sessionTitle);
   const accounts = createAccounts(models);
   // Judge-model cooldowns are kept apart from controller cooldowns.
   const judgeCooldowns = new Cooldowns();
@@ -441,6 +475,10 @@ export default function piLight(pi: ExtensionAPI): void {
     if (accountsNotice) {
       ctx.ui.notify(accountsNotice, 'warning');
       accountsNotice = undefined;
+    }
+    if (titleNotice) {
+      ctx.ui.notify(titleNotice, 'warning');
+      titleNotice = undefined;
     }
     if (accounts) {
       const notice = installAccounts(pi, accounts, controllerChain(), ctx);

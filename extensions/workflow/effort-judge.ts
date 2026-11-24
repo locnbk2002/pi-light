@@ -92,7 +92,7 @@ export function parseJudgeReply(text: string, ceiling: JudgeLevel): JudgeLevel {
 class Cancelled extends Error {}
 
 /** Race a promise against a signal; the promise is abandoned, not trusted to honor the abort. */
-function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new Cancelled());
   return new Promise((resolve, reject) => {
     const abort = () => reject(new Cancelled());
