@@ -35,7 +35,8 @@ You need `pi`, `git` and `node`. For the full setup, also install herdr. The boo
 - the private `pi-light-kit` (stage skills) when your git login can reach it; otherwise setup notes "pi-light-kit not installed (no access or offline); stage skills unavailable" and continues;
 - herdr's Pi integration and a link to the bundled subagents plugin (`extensions/subagents/herdr-plugin`);
 - a loadable browser add-on folder in `~/.pi/agent/pi-light/browser/chromium/`;
-- the latest `@gotgenes/pi-permission-system` and, if none exists yet, its rule file (see Permissions below).
+- the latest `@gotgenes/pi-permission-system` and, if none exists yet, its rule file (see Permissions below);
+- the latest [`pi-compact-tools`](https://www.npmjs.com/package/pi-compact-tools), which renders each tool call as one compact row (`/compact-tools` switches style or turns it off, `Ctrl+O` expands output; display only).
 
 Setup is safe to rerun, either as `/pi-light setup` inside Pi or as `node extensions/setup/setup.mjs --dry-run`. It reports deliberate differences instead of reverting them. It never touches credentials or your default model.
 

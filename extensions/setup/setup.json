@@ -2,6 +2,7 @@
   "packages": [
     "git:github.com/elidickinson/pi-claude-bridge",
     "npm:@gotgenes/pi-permission-system",
+    "npm:pi-compact-tools",
     { "source": "git:github.com/locnbk2002/pi-light-kit", "optional": true,
       "failNote": "pi-light-kit not installed (no access or offline); stage skills unavailable" }
   ],

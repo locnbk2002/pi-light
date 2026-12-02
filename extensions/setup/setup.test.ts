@@ -46,7 +46,7 @@ test('fresh machine: every package, the optional kit, herdr integration and the 
 });
 
 test('configured machine: nothing to install; pin drift is reported, not reverted', () => {
-  const dir = agentHome(['git:github.com/elidickinson/pi-claude-bridge@old', 'npm:@gotgenes/pi-permission-system', KIT]);
+  const dir = agentHome(['git:github.com/elidickinson/pi-claude-bridge@old', 'npm:@gotgenes/pi-permission-system', 'npm:pi-compact-tools', KIT]);
   const plan = planSetup({ env: { PI_CODING_AGENT_DIR: dir }, platform: 'linux', has: (t: string) => !t.startsWith('microsoft'),
     run: (_cmd: string, args: string[]) => ({ ok: true, out: args[0] === 'integration' ? 'pi: current (v9) (x)' : pluginLine(VENDORED_PLUGIN), missing: false }) });
   assert.deepEqual(plan.steps.filter((s: any) => s.cmd), []);
