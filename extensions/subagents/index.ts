@@ -1008,7 +1008,8 @@ const RESUME_DESCRIPTION =
   "When the resumed sub-agent finishes, the harness AUTOMATICALLY delivers its result as a steer message that wakes you up and starts a new turn — you do not need to do anything to receive it. " +
   "DO NOT write polling loops, sleep/wait commands, tail/watch scripts, or repeatedly read session/log files to detect completion. DO NOT poll for status. All of that is wasted work — the harness handles delivery for you. " +
   "DO NOT fabricate or assume results. After resuming, either end your turn or work on other independent tasks; the harness will wake you when the result is ready. " +
-  "Use when a sub-agent was cancelled or needs follow-up work.";
+  "Use it to send a finished sub-agent its next round of work in the same context (for example a re-review after fixing its findings), or to continue one that was cancelled. " +
+  "Pass the session path from its result message; the resumed session keeps the model it originally ran on.";
 
 async function executeSubagentResume(
   pi: ExtensionAPI,

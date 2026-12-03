@@ -40,7 +40,7 @@ describe("buildOutcomeMessage", () => {
     assert.match(msg.content, /Sub-agent "Worker" completed \(1m 5s\)\./);
     assert.match(msg.content, /Shipped the feature\./);
     assert.match(msg.content, /Session: \/tmp\/sessions\/child\.jsonl/);
-    assert.match(msg.content, /Resume: pi --session \/tmp\/sessions\/child\.jsonl/);
+    assert.match(msg.content, /Resume: subagent_resume\(\{ sessionPath: "\/tmp\/sessions\/child\.jsonl" \}\)/);
     assert.equal(msg.details.name, "Worker");
     assert.equal(msg.details.task, "do the thing");
     assert.equal(msg.details.agent, "worker");
@@ -111,7 +111,7 @@ describe("buildOutcomeMessage", () => {
     assert.match(msg.content, /no subagent_done/);
     assert.match(msg.content, /Last thing I said\./);
     assert.match(msg.content, /Session: \/tmp\/sessions\/child\.jsonl/);
-    assert.match(msg.content, /Resume: pi --session/);
+    assert.match(msg.content, /Resume: subagent_resume\(\{ sessionPath: /);
     assert.equal(msg.details.disposition, "completed-user-exit");
     assert.equal(msg.details.exitCode, 0);
   });
@@ -188,7 +188,7 @@ describe("buildOutcomeMessage", () => {
     assert.match(msg.content, /Sub-agent "Worker" failed \(exit code 1\)\./);
     assert.match(msg.content, /I was mid-refactor\./);
     assert.match(msg.content, /fatal: socket closed/);
-    assert.match(msg.content, /Resume: pi --session \/tmp\/sessions\/child\.jsonl/);
+    assert.match(msg.content, /Resume: subagent_resume\(\{ sessionPath: "\/tmp\/sessions\/child\.jsonl" \}\)/);
     assert.equal(msg.details.error, "crashed");
     assert.equal(msg.details.exitCode, 1);
   });
@@ -206,7 +206,7 @@ describe("buildOutcomeMessage", () => {
     assert.match(msg.content, /closed before completion/);
     assert.match(msg.content, /w1:p4/);
     assert.match(msg.content, /Halfway through the tests\./);
-    assert.match(msg.content, /Resume: pi --session/);
+    assert.match(msg.content, /Resume: subagent_resume\(\{ sessionPath: /);
     assert.equal(msg.details.error, "pane-killed");
   });
 
@@ -241,7 +241,7 @@ describe("ported presentation helpers", () => {
     );
     assert.match(presentation, /failed \(exit code 130\)/);
     assert.doesNotMatch(presentation, /interrupted/);
-    assert.match(presentation, /Resume: pi --session/);
+    assert.match(presentation, /Resume: subagent_resume\(\{ sessionPath: /);
   });
 });
 

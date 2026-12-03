@@ -36,7 +36,9 @@ export function formatElapsed(seconds: number): string {
 }
 
 function sessionRef(sessionFile: string | undefined): string {
-  return sessionFile ? `\n\nSession: ${sessionFile}\nResume: pi --session ${sessionFile}` : "";
+  return sessionFile
+    ? `\n\nSession: ${sessionFile}\nResume: subagent_resume({ sessionPath: ${JSON.stringify(sessionFile)} })`
+    : "";
 }
 
 function contextUsageLine(usage: ContextUsageSnapshot | null | undefined): string {
