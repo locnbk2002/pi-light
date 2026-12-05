@@ -65,7 +65,7 @@ Extensions never import each other; shared state goes over `pi.events`. The mode
 
 ## Subagents
 
-Inside herdr, `subagent` opens a pane; outside it, the child runs as a background `pi -p` process. A child never gets more than its parent: it inherits the parent's active tools as `--tools`, and an untrusted parent (`--no-approve`) starts it with `--no-approve`.
+Inside herdr, `subagent` opens a pane; outside it, the child runs as a background `pi -p` process. A child never gets more than its parent: it inherits the parent's active tools as `--tools`, and an untrusted parent (`--no-approve`) starts it with `--no-approve`. A herdr pane child gets the `browser` tool when its parent has it: it joins the shared browser relay as its own session, with its own Pi-opened tabs (closed when the pane exits unless `keep`), and its bound-tab actions ask in that pane. A background `pi -p` child gets no browser.
 
 A background child runs in its own systemd user scope (`pi-subagent-<run id>.scope`) when `systemd-run --user --scope` works. When the child exits or is stopped, the whole scope is killed, so processes it started in the background do not outlive it. Without systemd user scopes, pi-light tracks the child's processes itself, which is best effort; the tool result shows `containment: "best-effort"`. A tool that itself calls `systemd-run --user` leaves the scope. If cleanup cannot confirm that a child's processes are gone, pi-light reports the unit (or pid) and retries at the next release or shutdown.
 

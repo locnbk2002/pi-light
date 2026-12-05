@@ -1128,7 +1128,7 @@ test("one session ending during worker-restart re-adoption does not strand anoth
   assert.equal(vm.runInContext("pendingOwned.length", addon.context), 0);
 });
 
-test("browser run policy: only a one-shot non-subagent job gets the allowlist; interactive sessions and children never do", async () => {
+test("browser run policy: herdr panes get the browser and ask; only a one-shot non-subagent job gets the allowlist", async () => {
   const { browserRunPolicy } = await import("./index.ts");
   const ORIGINS = "PI_LIGHT_BROWSER_UNATTENDED_ORIGINS";
   const policy = (argv: string[], vars: Record<string, string> = {}) => {
@@ -1141,7 +1141,9 @@ test("browser run policy: only a one-shot non-subagent job gets the allowlist; i
   assert.deepEqual(policy(["-p", "job"]), { register: false, unattended: [] }, "one-shot without an allowlist");
   assert.deepEqual(policy(["-p", "job"], { [ORIGINS]: "https://a.test" }), { register: true, unattended: ["https://a.test"] }, "scheduled job");
   assert.deepEqual(policy(["-p", "task"], { [ORIGINS]: "https://a.test", PI_SUBAGENT_ID: "child-1" }), { register: false, unattended: [] }, "a subagent never qualifies");
-  assert.deepEqual(policy([], { [ORIGINS]: "https://a.test", PI_SUBAGENT_ID: "child-2" }), { register: false, unattended: [] }, "herdr pane child");
+  assert.deepEqual(policy(["-p", "task"], { PI_SUBAGENT_ID: "child-1" }), { register: false, unattended: [] }, "headless subagent");
+  assert.deepEqual(policy([], { PI_SUBAGENT_ID: "child-2" }), { register: true, unattended: [] }, "herdr pane child");
+  assert.deepEqual(policy([], { [ORIGINS]: "https://a.test", PI_SUBAGENT_ID: "child-2" }), { register: true, unattended: [] }, "a herdr pane child with an inherited allowlist still asks");
   assert.deepEqual(policy(["-p", "job"], { [ORIGINS]: " , " }), { register: false, unattended: [] }, "a blank allowlist enables nothing");
 });
 
