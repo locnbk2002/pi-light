@@ -236,6 +236,59 @@ test('registered virtual route: limit retry switches with status, continuation s
   assert.deepEqual((await route({ reason: 'user' })).model, physical(OPUS_REF), 'soonest-expiring model when nothing else is usable');
 });
 
+/** Controller harness whose Codex login and usage endpoint are stubbed; `usage.used` is the 5h window's percent (undefined: HTTP 500). */
+async function codexReserveHarness(t: { after(fn: () => void): void }) {
+  const harness = extensionHarness();
+  const token = `h.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct' } })).toString('base64url')}.s`;
+  (harness.ctx.modelRegistry as { getApiKeyForProvider?: unknown }).getApiKeyForProvider = async () => token;
+  const usage = { used: 85 as number | undefined, fetches: 0 };
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    usage.fetches++;
+    if (usage.used === undefined) return new Response('down', { status: 500 });
+    return new Response(JSON.stringify({ rate_limit: {
+      primary_window: { used_percent: usage.used, limit_window_seconds: 18_000, reset_at: Date.now() / 1000 + 3600 } } }), { status: 200 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const definition = harness.virtualModel();
+  // Prefer GPT for this session, as /model would.
+  await harness.event('model_select', { model: physical(SOL_REF) });
+  const route = (request: object) => definition.route({ model: physical('pi-light/controller'), thinkingLevel: 'high', messages: [], ...request } as unknown as Parameters<typeof definition.route>[0], harness.ctx);
+  const solRetry = (errorMessage: string, content: unknown[] = []) => ({ reason: 'retry', failed: { model: physical(SOL_REF), thinkingLevel: 'medium',
+    message: { role: 'assistant', stopReason: 'error', errorMessage, content } } });
+  return { harness, usage, route, solRetry };
+}
+
+test('GPT holding its 20% reserve gives new turns to the next model; continuations stick; alone it still runs', async t => {
+  const { harness, usage, route } = await codexReserveHarness(t);
+  assert.deepEqual((await route({ reason: 'user' })).model, physical(OPUS_REF));
+  assert.equal(harness.notifications.filter(text => text.includes('20% usage reserve') && text.includes('85% used')).length, 1);
+  assert.deepEqual((await route({ reason: 'continuation', previous: { model: physical(SOL_REF), thinkingLevel: 'low' } })).model, physical(SOL_REF),
+    'a running turn keeps GPT');
+  await route({ reason: 'user' });
+  assert.equal(harness.notifications.filter(text => text.includes('20% usage reserve')).length, 1, 'announced once');
+  assert.equal(usage.fetches, 1, 'usage is cached');
+  harness.unavailable.add(OPUS_REF);
+  assert.deepEqual((await route({ reason: 'user' })).model, physical(SOL_REF), 'soft reserve: GPT runs when nothing else can');
+});
+
+test('GPT reserve: a plain retry moves off GPT when nothing was shown, and is refused after visible output', async t => {
+  const { route, solRetry } = await codexReserveHarness(t);
+  assert.deepEqual((await route(solRetry('connection reset: stream ended'))).model, physical(OPUS_REF));
+  await assert.rejects(Promise.resolve().then(() => route(solRetry('connection reset: stream ended', [{ type: 'text', text: 'Half an answer' }]))),
+    /not repeated\. Your next prompt uses anthropic\/claude-opus-5-5/);
+});
+
+test('GPT reserve: a GPT limit error still cools GPT, so an unreadable usage reply later does not send prompts back to it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { usage, route, solRetry } = await codexReserveHarness(t);
+  assert.deepEqual((await route(solRetry('429 rate limit exceeded'))).model, physical(OPUS_REF));
+  usage.used = undefined;
+  t.mock.timers.tick(61_000);
+  assert.deepEqual((await route({ reason: 'user' })).model, physical(OPUS_REF), 'GPT is cooling down after its limit error');
+  assert.equal(usage.fetches, 2, 'the stale reading was refreshed');
+});
+
 function settleEvent(errorMessage: string, model = OPUS_REF) {
   const failed = { role: 'assistant', ...physical(model), model: physical(model).id, stopReason: 'error', errorMessage, content: [] };
   return {

@@ -200,7 +200,7 @@ test('router: a rejected login stays recorded however many usage reports follow 
 });
 
 /** piLight with an isolated agent dir that enables rotation; `child` simulates a herdr subagent pane. */
-async function accountHarness(options: { chain?: string[]; child?: boolean } = {}) {
+async function accountHarness(options: { chain?: string[]; child?: boolean; registry?: Record<string, unknown> } = {}) {
   const agentDir = mkdtempSync(join(tmpdir(), 'pl-agent-'));
   writeFileSync(join(agentDir, 'pi-light-models.json'), JSON.stringify({ providers: { anthropic: BRIDGE_PROVIDER }, effort: { enabled: false },
     claudeAccounts: { enabled: true }, ...(options.chain ? { controller: options.chain } : {}) }));
@@ -229,7 +229,7 @@ async function accountHarness(options: { chain?: string[]; child?: boolean } = {
   const ctx = {
     mode: 'rpc', hasUI: false, cwd: '/tmp', model: { provider: 'pi-light', id: 'controller' }, isIdle: () => true, hasPendingMessages: () => false,
     sessionManager: { getSessionId: () => 'pi-session-1' },
-    modelRegistry: { ...registry, find: (provider: string, id: string) => provider === ACCOUNT_PROVIDER && !providers.has(ACCOUNT_PROVIDER) ? undefined : registry.find(provider, id) },
+    modelRegistry: { ...registry, ...options.registry, find: (provider: string, id: string) => provider === ACCOUNT_PROVIDER && !providers.has(ACCOUNT_PROVIDER) ? undefined : registry.find(provider, id) },
     ui: { notify(text: string) { notifications.push(text); }, setStatus() {}, setWidget() {} },
   } as unknown as ExtensionContext;
   const emit = async (name: string, event: unknown) => {
@@ -384,6 +384,24 @@ test('controller: with only Claude in the chain and no usable account, it stops 
   await assert.rejects(harness.route({ reason: 'user' }), /no non-Claude model/);
   const unmanaged = harness.streams.filter(item => !item.env?.CLAUDE_CODE_OAUTH_TOKEN);
   assert.equal(unmanaged.length, 0, 'every Claude request carried a managed token');
+});
+
+test('controller: with every Claude account limited, GPT in its 20% reserve yields to another usable model first', async t => {
+  const token = `h.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct' } })).toString('base64url')}.s`;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ rate_limit: {
+    primary_window: { used_percent: 85, limit_window_seconds: 18_000, reset_at: Date.now() / 1000 + 3600 } } }), { status: 200 })) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const GEMINI = 'google/gemini-3-pro';
+  const harness = await accountHarness({ chain: [SOL, `anthropic/${OPUS}`, GEMINI], registry: { getApiKeyForProvider: async () => token } });
+  assert.equal(await harness.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${OPUS}`, 'GPT holds its reserve: Claude runs');
+  // Both accounts hit their limits (settle-time failover blocks the accounts without cooling the Claude model).
+  harness.stream();
+  await harness.settle('Claude quota exceeded — rate limit');
+  await harness.route({ reason: 'continuation' });
+  harness.stream();
+  await harness.settle('Claude quota exceeded — rate limit');
+  assert.equal(await harness.route({ reason: 'user' }), GEMINI, 'no Claude account left: the next model, not reserved GPT');
 });
 
 test('controller: herdr children fail over between accounts on a non-retried quota error too', async () => {

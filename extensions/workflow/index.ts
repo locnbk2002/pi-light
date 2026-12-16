@@ -17,6 +17,7 @@ import { PARENT_TITLE_ENV } from '../../lib/session-title-file.ts';
 import { join } from 'node:path';
 import type { SessionTitleSettings } from './model-fallback.ts';
 import { ACCOUNT_PROVIDER, accountFailureKind, accountsDir, BRIDGE_PROVIDER, ClaudeAccountRouter, safeToReplay } from './claude-account-routing.ts';
+import { CodexUsageMonitor, isCodexModel, registryUsageFetch } from './codex-usage.ts';
 
 type ModelLike = { provider: string; id: string } | undefined;
 const modelRef = (model: ModelLike) => model ? `${model.provider}/${model.id}` : undefined;
@@ -45,7 +46,8 @@ const NO_ACCOUNT = 'no Claude account is available (each is blocked, rejected or
 const FAILURE_TEXT = { limit: 'hit its usage limit', auth: 'login was rejected', model: 'cannot run this model' } as const;
 
 function registerControllerModel(pi: ExtensionAPI, controllerChain: () => readonly string[], cooldowns: Cooldowns,
-  onRoute?: (ctx: ExtensionContext, decision: ControllerRouteDecision) => void, accounts?: ClaudeAccountRouter): void {
+  onRoute?: (ctx: ExtensionContext, decision: ControllerRouteDecision) => void, accounts?: ClaudeAccountRouter,
+  codex?: CodexUsageMonitor): void {
   pi.registerVirtualModel({
     provider: VIRTUAL_CONTROLLER.provider, id: VIRTUAL_CONTROLLER.id, name: VIRTUAL_CONTROLLER.name,
     thinkingLevels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
@@ -54,8 +56,29 @@ function registerControllerModel(pi: ExtensionAPI, controllerChain: () => readon
       const failed = request.failed && { model: modelRef(request.failed.model)!,
         stopReason: request.failed.message.stopReason, errorMessage: request.failed.message.errorMessage };
       const isAvailable = (model: string) => modelAvailable(ctx, model);
-      const decide = () => routeController({ reason: request.reason, previous: modelRef(request.previous?.model), failed },
-        chain, cooldowns, isAvailable, providerErrorSummary);
+      // GPT holding its 20% reserve takes no new turn while another controller model is usable.
+      // Only boundaries move; a continuation keeps its model. The reserve is soft: alone, GPT still runs.
+      let codexReserve: string | undefined;
+      const limitRetry = request.reason === 'retry' && !!failed && isLimitOrCapacityError(failed.stopReason, failed.errorMessage);
+      if (codex && (request.reason === 'user' || request.reason === 'retry') && chain.some(isCodexModel)) {
+        const reason = await codex.reserved(ctx.modelRegistry);
+        // A limit retry is about to cool its failed model, so that model is no alternative.
+        const others = chain.filter(model => !isCodexModel(model) && !(limitRetry && model === failed!.model));
+        const plan = reason ? planCandidates(others, cooldowns, isAvailable) : undefined;
+        if (reason && plan && !plan.exhausted && plan.order.length) codexReserve = reason;
+        else codex.shouldAnnounce(undefined);
+      }
+      // Candidates for this route: the reserve only narrows eligibility, so cooldowns still record against
+      // the whole list (a GPT limit error cools GPT even while it holds its reserve).
+      const eligible = (model: string) => isAvailable(model) && !(codexReserve && isCodexModel(model));
+      const decide = (): ControllerRouteDecision => {
+        // A plain (non-limit) retry is sticky, except that GPT in its reserve moves like at a new prompt.
+        if (codexReserve && request.reason === 'retry' && failed && isCodexModel(failed.model) && !limitRetry) {
+          return routeController({ reason: 'user' }, chain, cooldowns, eligible, providerErrorSummary);
+        }
+        return routeController({ reason: request.reason, previous: modelRef(request.previous?.model), failed },
+          chain, cooldowns, eligible, providerErrorSummary);
+      };
       const isClaude = (model: string) => splitModel(model).provider === BRIDGE_PROVIDER;
       const managed = !!accounts?.serving;
       // A retry that moves to another account or model replays the failed attempt; refuse it when that
@@ -86,13 +109,19 @@ function registerControllerModel(pi: ExtensionAPI, controllerChain: () => readon
             const others = chain.filter(model => !isClaude(model));
             if (!others.length) throw new Error(`The controller stopped: ${NO_ACCOUNT}, and the controller list has no non-Claude model.`);
             const claude = decision.model;
-            const fallback = routeController({ reason: request.reason === 'retry' ? 'user' : request.reason, previous: modelRef(request.previous?.model) },
-              others, cooldowns, isAvailable, providerErrorSummary);
+            const route = (available: (model: string) => boolean) => routeController({ reason: request.reason === 'retry' ? 'user' : request.reason,
+              previous: modelRef(request.previous?.model) }, others, cooldowns, available, providerErrorSummary);
+            // Other models outside the GPT reserve first; GPT in its reserve only when nothing else can run.
+            const preferred = others.some(model => eligible(model) && !cooldowns.get(model)) ? route(eligible) : undefined;
+            const fallback = preferred ?? route(isAvailable);
             decision = request.reason === 'continuation' ? fallback : { ...fallback, cooled: { model: claude, reason: NO_ACCOUNT } };
           }
         }
       }
       decision ??= decide();
+      if (codexReserve && !isCodexModel(decision.model) && codex!.shouldAnnounce(codexReserve)) {
+        ctx.ui.notify(`GPT is holding its 20% usage reserve (${codexReserve}). New controller turns use ${decision.model}.`, 'info');
+      }
       if (unsafeRetry) {
         // Compare the whole identity: the model and, for managed Claude, the account and its token. An
         // ordinary pick (for example, the account entered its reserve) also moves the request.
@@ -208,6 +237,14 @@ function installSessionTitle(pi: ExtensionAPI, settings: SessionTitleSettings): 
   });
 }
 
+/** GPT usage reserve for the controller list; undefined when the list has no GPT model. */
+function createCodexMonitor(chain: () => readonly string[]): CodexUsageMonitor {
+  return new CodexUsageMonitor((registry, signal) => {
+    const model = chain().find(isCodexModel);
+    return model ? registryUsageFetch(model)(registry, signal) : Promise.resolve(undefined);
+  });
+}
+
 function createAccounts(config: ModelConfig): ClaudeAccountRouter | undefined {
   return config.claudeAccounts.enabled
     ? new ClaudeAccountRouter(accountsDir(getAgentDir()), undefined, undefined, config.claudeAccounts.models) : undefined;
@@ -243,7 +280,8 @@ export default function piLight(pi: ExtensionAPI): void {
     const config = loadModelChains();
     const childAccounts = createAccounts(config);
     const childCooldowns = new Cooldowns();
-    registerControllerModel(pi, () => config.chains.controller, childCooldowns, undefined, childAccounts);
+    registerControllerModel(pi, () => config.chains.controller, childCooldowns, undefined, childAccounts,
+      createCodexMonitor(() => config.chains.controller));
     // Children get the same settle-time failover (accounts, then models) as the main controller.
     const childFailover = createSettleFailover(() => config.chains.controller, childCooldowns, childAccounts);
     pi.on('agent_before_settle', (event, ctx) => childFailover.beforeSettle(event, ctx));
@@ -334,7 +372,8 @@ export default function piLight(pi: ExtensionAPI): void {
     return true;
   }
   // Controller fallback: one selectable model that routes each request along the controller list.
-  registerControllerModel(pi, controllerChain, cooldowns, (ctx, decision) => noteControllerRoute(ctx, decision), accounts);
+  registerControllerModel(pi, controllerChain, cooldowns, (ctx, decision) => noteControllerRoute(ctx, decision), accounts,
+    createCodexMonitor(controllerChain));
   // A model picked with /model or Ctrl+P leads the controller list for this session; the next prompt
   // switches back to the virtual controller so provider-limit fallback stays on. Picking the virtual
   // controller itself restores the configured order. Nothing is saved.
