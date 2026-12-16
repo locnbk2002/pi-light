@@ -112,7 +112,7 @@ describe("task 10.0c: systemd scope containment", () => {
 
 describe("task 10.0c: failed cleanup keeps ownership", () => {
   it("a stop() that resolves false keeps the ownership entry, warns with the unit, and is retried at shutdown", async () => {
-    __test__.setDeps({ limits: { pollMs: 20, deadAfterMs: 60_000, firstBeatMs: 60_000, stallWarnMs: 600_000, maxRunMs: 1_800_000, timeoutGraceMs: 10_000, escalateMs: 200 } });
+    __test__.setDeps({ limits: { pollMs: 20, deadAfterMs: 60_000, firstBeatMs: 60_000, stallWarnMs: 600_000, maxRunMs: 1_800_000, idleStopMs: 300_000, timeoutGraceMs: 10_000, escalateMs: 200 } });
     const tools: any[] = [];
     const handlers = new Map<string, Array<(e: unknown, c: unknown) => unknown>>();
     const sent: any[] = [];

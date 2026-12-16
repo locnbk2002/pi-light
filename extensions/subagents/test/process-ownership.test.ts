@@ -100,6 +100,7 @@ const FAST = {
   firstBeatMs: 60_000,
   stallWarnMs: 600_000,
   maxRunMs: 1_800_000,
+  idleStopMs: 300_000,
   timeoutGraceMs: 10_000,
   escalateMs: 200,
 };

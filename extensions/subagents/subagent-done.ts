@@ -35,7 +35,7 @@ import { writeFileSync } from "node:fs";
 
 import { writeContextUsageSidecar } from "./src/context-usage.ts";
 import { startHeartbeat, watchParentProcess, type Heartbeat, type ParentWatch } from "./src/heartbeat.ts";
-import { getActiveSubagentCount } from "./src/runtime-state.ts";
+import { getActiveSubagentCount, onActiveSubagentsChange } from "./src/runtime-state.ts";
 
 export function shouldMarkUserTookOver(agentStarted: boolean): boolean {
   return agentStarted;
@@ -74,6 +74,30 @@ export function shouldAutoExitOnAgentEnd(
   }
 
   return true;
+}
+
+/**
+ * Reason to report when a run settled on a provider error, or undefined.
+ * Called at `agent_settled`, after Pi's own retries and the controller's
+ * settle-time model fallback are done, so the error is final for this run.
+ * Without this, an auto-exit child (which never exits on errors) sits idle at
+ * its prompt until the parent's limits stop it.
+ */
+export function settledErrorReason(
+  messages: any[] | undefined,
+  aborted: boolean,
+  activeSubagentCount = 0,
+): string | undefined {
+  if (aborted || activeSubagentCount > 0 || !messages) return undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg?.role !== "assistant") continue;
+    if (msg.stopReason !== "error") return undefined;
+    const detail = typeof msg.errorMessage === "string" ? msg.errorMessage.replace(/\s+/g, " ").trim() : "";
+    const model = typeof msg.provider === "string" && typeof msg.model === "string" ? ` on ${msg.provider}/${msg.model}` : "";
+    return `provider error${model}${detail ? `: ${detail}` : ""}`;
+  }
+  return undefined;
 }
 
 /**
@@ -250,6 +274,17 @@ export default function (pi: ExtensionAPI) {
 
   // Run-scoped heartbeat for the parent's watchdog (pi-light).
   let heartbeat: Heartbeat | null = null;
+  // Busy = an agent run (from before_agent_start until agent_settled), a
+  // compaction (including the one Pi runs before before_agent_start), a
+  // blocking UI prompt or a nested subagent is in progress. The parent stops an
+  // auto-exit child that stays idle too long, so a missed end event errs on
+  // the busy side (the 2-hour limit still applies).
+  let agentRunning = false;
+  let compactions = 0;
+  let uiPrompts = 0;
+  let lastAgentMessages: any[] | undefined;
+  const isBusy = () => agentRunning || compactions > 0 || uiPrompts > 0 || getActiveSubagentCount() > 0;
+  const unsubscribeActive = onActiveSubagentsChange(() => heartbeat?.syncBusy());
 
   // Show widget on session start
   pi.on("session_start", (_event, ctx) => {
@@ -263,6 +298,7 @@ export default function (pi: ExtensionAPI) {
         undefined,
         undefined,
         parentWatchFromEnv(process.env),
+        isBusy,
       );
     }
 
@@ -280,9 +316,53 @@ export default function (pi: ExtensionAPI) {
     userTookOver = true;
   });
 
+  pi.on("before_agent_start", () => {
+    agentRunning = true;
+    heartbeat?.touch({ kind: "agent_start" });
+  });
+
   pi.on("agent_start", () => {
     agentStarted = true;
+    agentRunning = true;
     heartbeat?.touch({ kind: "agent_start" });
+  });
+
+  pi.on("session_before_compact", () => {
+    compactions += 1;
+    heartbeat?.touch({ kind: "stream" });
+  });
+
+  const compactionEnded = () => {
+    compactions = Math.max(0, compactions - 1);
+    heartbeat?.touch({ kind: "stream" });
+  };
+  pi.on("session_compact", compactionEnded);
+  pi.on("session_compact_failed", compactionEnded);
+
+  pi.on("message_update", () => {
+    heartbeat?.touch({ kind: "stream" });
+  });
+
+  pi.on("ui_prompt_start", () => {
+    uiPrompts += 1;
+    heartbeat?.touch({ kind: "stream" });
+  });
+
+  pi.on("ui_prompt_end", () => {
+    uiPrompts = Math.max(0, uiPrompts - 1);
+    heartbeat?.touch({ kind: "stream" });
+  });
+
+  pi.on("agent_settled", (event, ctx) => {
+    agentRunning = false;
+    heartbeat?.touch({ kind: "agent_end" });
+    if (!autoExit || terminalSidecarWritten) return;
+    const reason = settledErrorReason(lastAgentMessages, event.aborted, getActiveSubagentCount());
+    if (!reason) return;
+    // Final provider error: report it to the parent now instead of idling at the prompt.
+    snapshotContextUsage(ctx);
+    signalTerminalSidecar({ type: "failed", reason });
+    ctx.shutdown();
   });
 
   pi.on("turn_start", () => {
@@ -300,6 +380,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("agent_end", (event, ctx) => {
     heartbeat?.touch({ kind: "agent_end" });
     const messages = (event as any).messages as any[] | undefined;
+    lastAgentMessages = messages;
     const shouldExit =
       autoExit &&
       shouldAutoExitOnAgentEnd(userTookOver, messages, getActiveSubagentCount());
@@ -330,6 +411,7 @@ export default function (pi: ExtensionAPI) {
   // User-driven exits do not pass through a terminal tool or clean agent_end.
   // Do not overwrite a snapshot already published by another terminal path.
   pi.on("session_shutdown", (_event, ctx) => {
+    unsubscribeActive();
     heartbeat?.stop();
     heartbeat = null;
     snapshotContextUsage(ctx, true);

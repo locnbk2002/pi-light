@@ -20,6 +20,7 @@ import { Box, Text } from "@earendil-works/pi-tui";
 
 import type { ContextUsageSnapshot } from "./context-usage.ts";
 import type { RunningSubagent, SubagentOutcome } from "./watcher.ts";
+import { formatLimit, MAX_RUN_MS } from "./limits.ts";
 
 export interface SubagentSteerMessage {
   customType: "subagent_result" | "subagent_ping";
@@ -259,6 +260,21 @@ export function buildOutcomeMessage(
       };
     }
 
+    case "idle": {
+      const minutes = Math.round(outcome.idleMs / 60_000);
+      const summary = outcome.summary ?? "No assistant output captured.";
+      return {
+        customType: "subagent_result",
+        content:
+          `Sub-agent "${running.name}" sat idle for ${minutes} min without finishing ` +
+          `(no agent run, prompt or nested subagent in progress) and was stopped after ${formatElapsed(elapsed)}. ` +
+          `Resume it with subagent_resume if the work should continue. Last message:\n\n` +
+          `${summary}${sessionRef(running.sessionFile)}${usageSuffix}`,
+        display: true,
+        details: { ...baseDetails, error: "idle", idleMs: outcome.idleMs, summary: outcome.summary },
+      };
+    }
+
     case "pane-killed": {
       const summary = outcome.summary ?? "No assistant output captured.";
       return {
@@ -331,7 +347,9 @@ function statusText(disposition: string | undefined, exitCode: number): string {
     case "failed":
       return "failed";
     case "timed-out":
-      return "timed out (30 min limit)";
+      return `timed out (${formatLimit(MAX_RUN_MS)} limit)`;
+    case "idle":
+      return "stopped (idle)";
     default:
       return exitCode === 0 ? "completed" : `failed (exit ${exitCode})`;
   }

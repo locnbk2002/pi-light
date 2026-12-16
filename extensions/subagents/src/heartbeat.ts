@@ -19,15 +19,24 @@ export interface HeartbeatRecord {
   turn: number;
   /** Tool currently executing, or null. */
   tool: string | null;
+  /**
+   * Whether the child is working: an agent run, a blocking UI prompt or a nested
+   * subagent is in progress. Absent when the writer does not report it (older
+   * children), and then the watcher never stops the child for idleness.
+   */
+  busy?: boolean;
 }
 
 export type HeartbeatActivity =
-  | { kind: "agent_start" | "agent_end" | "turn_start" }
+  | { kind: "agent_start" | "agent_end" | "turn_start" | "stream" }
   | { kind: "tool_start"; tool: string }
   | { kind: "tool_end" };
 
 export interface Heartbeat {
+  /** Record activity; a change of the busy state is published at once. */
   touch(activity: HeartbeatActivity): void;
+  /** Publish at once when the busy state changed (no activity recorded). */
+  syncBusy(): void;
   stop(): void;
 }
 
@@ -107,14 +116,39 @@ export function startHeartbeat(
   timers: HeartbeatTimers = realTimers,
   intervalMs: number = HEARTBEAT_MS,
   parent?: ParentWatch,
+  isBusy?: () => boolean,
 ): Heartbeat {
   let lastActivityAt = nowFn();
   let turn = 0;
   let tool: string | null = null;
   let parentGone = false;
+  let publishedBusy: boolean | undefined;
+
+  const readBusy = (): boolean | undefined => {
+    if (!isBusy) return undefined;
+    try {
+      return isBusy();
+    } catch {
+      return true;
+    }
+  };
+
+  const write = () => {
+    const record: HeartbeatRecord = { runId, pid: process.pid, at: nowFn(), lastActivityAt, turn, tool };
+    const busy = readBusy();
+    if (busy !== undefined) record.busy = busy;
+    publishedBusy = busy;
+    writeAtomic(file, record);
+  };
+
+  // The watcher stops a child whose record says idle for too long, so a change
+  // of the busy state must not wait for the next periodic beat.
+  const syncBusy = () => {
+    if (isBusy && readBusy() !== publishedBusy) write();
+  };
 
   const beat = () => {
-    writeAtomic(file, { runId, pid: process.pid, at: nowFn(), lastActivityAt, turn, tool });
+    write();
     if (!parent || parentGone) return;
     let alive = true;
     try {
@@ -136,7 +170,9 @@ export function startHeartbeat(
       if (activity.kind === "turn_start") turn += 1;
       else if (activity.kind === "tool_start") tool = activity.tool;
       else if (activity.kind === "tool_end") tool = null;
+      syncBusy();
     },
+    syncBusy,
     stop() {
       timers.clearInterval(handle);
     },

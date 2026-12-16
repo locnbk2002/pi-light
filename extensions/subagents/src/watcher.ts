@@ -31,8 +31,10 @@
 //   - headless runs (`deps.headless`) classify from the run's own session
 //     entries and stop reason, because `pi -p` exits 0 on errors too;
 //   - `deps.liveness` adds the run-scoped heartbeat check (crashed), a single
-//     non-terminal stall warning, and the hard run limit (timed-out), with
-//     suspend tolerance (a long gap between ticks extends every deadline).
+//     non-terminal stall warning, the idle stop (idle: an autonomous child
+//     that reports no agent run, UI prompt or nested subagent for idleStopMs),
+//     and the hard run limit (timed-out), with suspend tolerance (a long gap
+//     between ticks extends every deadline).
 import { readFileSync, rmSync, watch as fsWatch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 
@@ -87,6 +89,7 @@ export type SubagentOutcome =
       paneOutput: string | null;
     }
   | { kind: "timed-out"; summary: string | null; elapsedMs: number }
+  | { kind: "idle"; summary: string | null; idleMs: number }
   | { kind: "pane-killed"; summary: string | null }
   | { kind: "gap-exit"; summary: string | null; exitCode: number | null }
   | { kind: "cancelled" };
@@ -131,16 +134,20 @@ export interface LivenessDeps {
   firstBeatMs: number;
   stallWarnMs: number;
   maxRunMs: number;
+  /** A child whose heartbeat reports `busy: false` this long is stopped (idle outcome). */
+  idleStopMs: number;
   timeoutGraceMs: number;
   /** Interactive children are exempt from maxRunMs. */
   exemptFromMaxRun: boolean;
+  /** Interactive and non-auto-exit children are exempt from the idle stop. */
+  exemptFromIdleStop: boolean;
   /** One non-terminal stall notice per run. */
   onStall(info: { idleMs: number }): void;
   /** Graceful stop request (headless: SIGINT to the group; herdr: Escape). */
   interrupt(): void | Promise<void>;
   /**
    * Hard stop (headless: TERM→KILL of the owned tree; herdr: close pane).
-   * Awaited before a dead-heartbeat or timed-out outcome is reported.
+   * Awaited before a dead-heartbeat, idle or timed-out outcome is reported.
    */
   kill(): void | Promise<void>;
 }
@@ -158,6 +165,7 @@ interface HeartbeatRecord {
   runId?: unknown;
   at?: unknown;
   lastActivityAt?: unknown;
+  busy?: unknown;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -303,7 +311,7 @@ export function watchSubagent(
       if (exitData?.type === "failed") {
         // An auto-exit child that stopped on anything but a clean `stop`.
         const reason = typeof exitData.reason === "string" && exitData.reason.trim()
-          ? exitData.reason.trim().slice(0, 200)
+          ? exitData.reason.trim().slice(0, 500)
           : "unknown stop reason";
         const summary = readSummary();
         return {
@@ -528,6 +536,8 @@ export function watchSubagent(
     let lastHeartbeatAt: number | null = null;
     let lastActivityAt = startedAt;
     let stallWarned = false;
+    /** Watcher-clock time the child's heartbeat first reported `busy: false` in a row, or null. */
+    let idleSince: number | null = null;
 
     function readHeartbeat(file: string): HeartbeatRecord | null {
       try {
@@ -580,6 +590,7 @@ export function watchSubagent(
         suspendedTotal += missing;
         lastAliveMark += missing;
         lastActivityAt += missing;
+        if (idleSince !== null) idleSince += missing;
         return;
       }
 
@@ -592,6 +603,9 @@ export function watchSubagent(
         if (typeof hb.lastActivityAt === "number" && hb.lastActivityAt > lastActivityAt) {
           lastActivityAt = hb.lastActivityAt;
         }
+        // Only an explicit `false` counts: older children do not report busy.
+        if (hb.busy === false) idleSince ??= t;
+        else idleSince = null;
       }
 
       const window = lastHeartbeatAt === null ? liveness.firstBeatMs : liveness.deadAfterMs;
@@ -617,6 +631,13 @@ export function watchSubagent(
         try {
           liveness.onStall({ idleMs: t - lastActivityAt });
         } catch {}
+      }
+
+      if (!liveness.exemptFromIdleStop && idleSince !== null && t - idleSince > liveness.idleStopMs) {
+        // Nothing is running in the child, so there is no turn to interrupt: stop it.
+        timingOut = true;
+        void stopThenFinish(liveness, { kind: "idle", summary: readSummary(), idleMs: t - idleSince }, true);
+        return;
       }
 
       if (!liveness.exemptFromMaxRun && t - startedAt - suspendedTotal > liveness.maxRunMs) {

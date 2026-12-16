@@ -39,7 +39,9 @@ import { headlessWatcherDeps, startHeadless, type HeadlessChild } from "./src/he
 import {
   DEAD_AFTER_MS,
   FIRST_BEAT_MS,
+  formatLimit,
   KILL_ESCALATE_MS,
+  IDLE_STOP_MS,
   MAX_RUN_MS,
   POLL_MS,
   STALL_WARN_MS,
@@ -121,6 +123,7 @@ interface RuntimeLimits {
   firstBeatMs: number;
   stallWarnMs: number;
   maxRunMs: number;
+  idleStopMs: number;
   timeoutGraceMs: number;
   escalateMs: number;
 }
@@ -143,6 +146,7 @@ function defaultDeps(): RuntimeDeps {
       firstBeatMs: FIRST_BEAT_MS,
       stallWarnMs: STALL_WARN_MS,
       maxRunMs: MAX_RUN_MS,
+      idleStopMs: IDLE_STOP_MS,
       timeoutGraceMs: TIMEOUT_GRACE_MS,
       escalateMs: KILL_ESCALATE_MS,
     },
@@ -462,15 +466,17 @@ function livenessFor(pi: ExtensionAPI, running: RunningSubagent): NonNullable<Wa
     firstBeatMs: limits.firstBeatMs,
     stallWarnMs: limits.stallWarnMs,
     maxRunMs: limits.maxRunMs,
+    idleStopMs: limits.idleStopMs,
     timeoutGraceMs: limits.timeoutGraceMs,
     exemptFromMaxRun: running.interactive,
+    exemptFromIdleStop: running.interactive || !running.autoExit,
     onStall({ idleMs }) {
       pi.sendMessage(
         {
           customType: "subagent-stall",
           content:
             `Sub-agent "${running.name}" shows no activity for ${Math.round(idleMs / 60_000)} min ` +
-            "(still alive; it is stopped at the 30 min limit).",
+            `(still alive; it is stopped at the ${formatLimit(limits.maxRunMs)} run limit).`,
           display: true,
           details: { id: running.id, name: running.name, idleMs },
         },

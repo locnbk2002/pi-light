@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import {
   normalizeSummary,
   parseDeniedTools,
+  settledErrorReason,
   shouldAutoExitOnAgentEnd,
   shouldMarkUserTookOver,
   writeExitSidecar,
@@ -16,6 +17,7 @@ import { watchSubagent } from "../src/watcher.ts";
 import {
   clearActiveSubagents,
   markSubagentActive,
+  markSubagentInactive,
 } from "../src/runtime-state.ts";
 
 const cleanups: Array<() => void> = [];
@@ -633,5 +635,163 @@ describe("subagent-done + watcher: only a clean stop is a success (fix 8)", () =
     mod.default({ on: (e: string, h: Function) => { handlers[e] = h; }, registerTool: () => {}, registerShortcut: () => {}, getAllTools: () => [] } as any);
     handlers.agent_end({ messages: [{ role: "assistant", stopReason: "stop" }] }, { shutdown: () => {}, getContextUsage: () => undefined, ui: { setWidget: () => {} } });
     assert.deepEqual(JSON.parse(readFileSync(`${sessionFile}.exit`, "utf8")), { type: "done" });
+  });
+});
+
+describe("subagent-done: settledErrorReason", () => {
+  const errored = [{ role: "user" }, { role: "assistant", stopReason: "error", provider: "openai-codex", model: "gpt-6.1-sol", errorMessage: "usage\n limit reached" }];
+  it("names the provider, model and error of a run that settled on an error", () => {
+    assert.equal(settledErrorReason(errored, false), "provider error on openai-codex/gpt-6.1-sol: usage limit reached");
+  });
+  it("is undefined for a clean, aborted or orchestrating run", () => {
+    assert.equal(settledErrorReason([{ role: "assistant", stopReason: "stop" }], false), undefined);
+    assert.equal(settledErrorReason(errored, true), undefined);
+    assert.equal(settledErrorReason(errored, false, 1), undefined);
+    assert.equal(settledErrorReason(undefined, false), undefined);
+  });
+});
+
+describe("subagent-done: agent_settled reports a final provider error", () => {
+  function setupChild(autoExit: boolean) {
+    const dir = mkdtempSync(join(tmpdir(), "herdr-settled-"));
+    const sessionFile = join(dir, "child.jsonl");
+    const saved = { s: process.env.PI_SUBAGENT_SESSION, a: process.env.PI_SUBAGENT_AUTO_EXIT };
+    process.env.PI_SUBAGENT_SESSION = sessionFile;
+    if (autoExit) process.env.PI_SUBAGENT_AUTO_EXIT = "1";
+    else delete process.env.PI_SUBAGENT_AUTO_EXIT;
+    cleanups.push(() => {
+      if (saved.s !== undefined) process.env.PI_SUBAGENT_SESSION = saved.s;
+      else delete process.env.PI_SUBAGENT_SESSION;
+      if (saved.a !== undefined) process.env.PI_SUBAGENT_AUTO_EXIT = saved.a;
+      else delete process.env.PI_SUBAGENT_AUTO_EXIT;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const handlers: Record<string, Function> = {};
+    const state = { shutdown: 0 };
+    const fakePi = {
+      on: (event: string, handler: Function) => { handlers[event] = handler; },
+      registerTool: () => {},
+      registerShortcut: () => {},
+      getAllTools: () => [],
+    };
+    const ctx = { shutdown: () => void (state.shutdown += 1), ui: { setWidget: () => {} } };
+    return { sessionFile, handlers, state, ctx, fakePi };
+  }
+  const errorEnd = { messages: [{ role: "assistant", stopReason: "error", provider: "p", model: "m", errorMessage: "usage limit" }] };
+
+  it("writes a failed sidecar and shuts down once the errored run has settled", async () => {
+    const c = setupChild(true);
+    (await import("../subagent-done.ts")).default(c.fakePi as any);
+    c.handlers.session_start?.({}, c.ctx);
+    c.handlers.agent_start?.();
+    c.handlers.agent_end?.(errorEnd, c.ctx);
+    assert.equal(existsSync(`${c.sessionFile}.exit`), false, "agent_end alone may still be followed by a retry");
+    c.handlers.agent_settled?.({ type: "agent_settled", aborted: false }, c.ctx);
+    assert.equal(c.state.shutdown, 1);
+    assert.deepEqual(JSON.parse(readFileSync(`${c.sessionFile}.exit`, "utf8")), { type: "failed", reason: "provider error on p/m: usage limit" });
+  });
+
+  it("a retry that recovers is a normal completion, and an aborted run stays open", async () => {
+    const c = setupChild(true);
+    (await import("../subagent-done.ts")).default(c.fakePi as any);
+    c.handlers.session_start?.({}, c.ctx);
+    c.handlers.agent_start?.();
+    c.handlers.agent_end?.(errorEnd, c.ctx);
+    c.handlers.agent_settled?.({ type: "agent_settled", aborted: true }, c.ctx);
+    assert.equal(c.state.shutdown, 0);
+    assert.equal(existsSync(`${c.sessionFile}.exit`), false);
+    c.handlers.agent_start?.();
+    c.handlers.agent_end?.({ messages: [{ role: "assistant", stopReason: "stop" }] }, c.ctx);
+    c.handlers.agent_settled?.({ type: "agent_settled", aborted: false }, c.ctx);
+    assert.equal(c.state.shutdown, 1, "only the clean agent_end exit ran");
+    assert.equal(readFileSync(`${c.sessionFile}.exit`, "utf8"), '{"type":"done"}');
+  });
+
+  it("interactive (non-auto-exit) children keep an errored session open", async () => {
+    const c = setupChild(false);
+    (await import("../subagent-done.ts")).default(c.fakePi as any);
+    c.handlers.session_start?.({}, c.ctx);
+    c.handlers.agent_start?.();
+    c.handlers.agent_end?.(errorEnd, c.ctx);
+    c.handlers.agent_settled?.({ type: "agent_settled", aborted: false }, c.ctx);
+    assert.equal(c.state.shutdown, 0);
+    assert.equal(existsSync(`${c.sessionFile}.exit`), false);
+  });
+
+  it("the watcher reports the failed sidecar with the provider error", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "herdr-settled-w-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const sessionFile = join(dir, "child.jsonl");
+    writeFileSync(sessionFile, "");
+    writeExitSidecar(sessionFile, { type: "failed", reason: "provider error on p/m: usage limit" });
+    const abort = new AbortController();
+    const outcome = await watchSubagent(
+      { id: "r", name: "w", task: "t", paneId: "p", startTime: 0, sessionFile, launchScriptFile: "x", interactive: false, autoExit: true },
+      {
+        client: { paneGet: async () => ({ pane_id: "p" }) as any, paneRead: async () => "", paneList: async () => [] },
+        stream: { watch: () => () => {}, onReconcile: () => () => {} },
+        signal: abort.signal,
+        pollIntervalMs: 10,
+      },
+    );
+    abort.abort();
+    assert.equal(outcome.kind, "failed");
+    assert.equal((outcome as any).reason, "provider error on p/m: usage limit");
+  });
+});
+
+describe("subagent-done: busy heartbeat follows Pi's run lifecycle", () => {
+  it("compaction before agent_start, the run, prompts and nested subagents publish busy at once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "herdr-busy-"));
+    const sessionFile = join(dir, "child.jsonl");
+    const saved = { s: process.env.PI_SUBAGENT_SESSION, i: process.env.PI_SUBAGENT_ID, a: process.env.PI_SUBAGENT_AUTO_EXIT };
+    process.env.PI_SUBAGENT_SESSION = sessionFile;
+    process.env.PI_SUBAGENT_ID = "run-busy";
+    process.env.PI_SUBAGENT_AUTO_EXIT = "1";
+    const handlers: Record<string, Function> = {};
+    const fakePi = {
+      on: (event: string, handler: Function) => { handlers[event] = handler; },
+      registerTool: () => {},
+      registerShortcut: () => {},
+      getAllTools: () => [],
+    };
+    const ctx = { shutdown: () => {}, ui: { setWidget: () => {} } };
+    cleanups.push(() => {
+      handlers.session_shutdown?.({}, ctx);
+      for (const [key, value] of [["PI_SUBAGENT_SESSION", saved.s], ["PI_SUBAGENT_ID", saved.i], ["PI_SUBAGENT_AUTO_EXIT", saved.a]] as const) {
+        if (value !== undefined) process.env[key] = value;
+        else delete process.env[key];
+      }
+      rmSync(dir, { recursive: true, force: true });
+    });
+    (await import("../subagent-done.ts")).default(fakePi as any);
+    handlers.session_start?.({}, ctx);
+    const busy = () => JSON.parse(readFileSync(`${sessionFile}.heartbeat`, "utf8")).busy;
+    assert.equal(busy(), false, "a fresh child waiting for its task is idle");
+
+    // Pi 1.10 order for a resumed, near-full child: compaction runs before before_agent_start/agent_start.
+    handlers.session_before_compact?.({ type: "session_before_compact" }, ctx);
+    assert.equal(busy(), true, "pre-run compaction is work");
+    handlers.session_compact?.({ type: "session_compact" }, ctx);
+    assert.equal(busy(), false);
+    handlers.session_before_compact?.({ type: "session_before_compact" }, ctx);
+    handlers.session_compact_failed?.({ type: "session_compact_failed", aborted: true }, ctx);
+    assert.equal(busy(), false, "a failed or cancelled compaction ends too");
+
+    handlers.before_agent_start?.({ type: "before_agent_start" }, ctx);
+    assert.equal(busy(), true, "the run counts from before_agent_start");
+    handlers.agent_start?.();
+    handlers.agent_end?.({ messages: [{ role: "assistant", stopReason: "toolUse" }] }, ctx);
+    assert.equal(busy(), true, "agent_end is not the end of the run (retries, fallback)");
+    handlers.ui_prompt_start?.({ type: "ui_prompt_start" }, ctx);
+    handlers.agent_settled?.({ type: "agent_settled", aborted: true }, ctx);
+    assert.equal(busy(), true, "an open prompt keeps the child busy");
+    handlers.ui_prompt_end?.({ type: "ui_prompt_end" }, ctx);
+    assert.equal(busy(), false);
+
+    markSubagentActive("nested-1");
+    assert.equal(busy(), true, "a nested subagent is published without waiting for the beat");
+    markSubagentInactive("nested-1");
+    assert.equal(busy(), false);
   });
 });

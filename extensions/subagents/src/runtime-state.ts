@@ -14,6 +14,31 @@ function getActiveSubagentIds(): Set<string> {
   return ids;
 }
 
+const LISTENERS_KEY = Symbol.for("pi-herdr-subagents/active-subagent-listeners");
+
+function getListeners(): Set<() => void> {
+  let listeners = (globalThis as any)[LISTENERS_KEY] as Set<() => void> | undefined;
+  if (!(listeners instanceof Set)) {
+    listeners = new Set();
+    (globalThis as any)[LISTENERS_KEY] = listeners;
+  }
+  return listeners;
+}
+
+function notify(): void {
+  for (const listener of getListeners()) {
+    try {
+      listener();
+    } catch {}
+  }
+}
+
+/** Call `listener` whenever the nested-subagent count changes; returns an unsubscribe. */
+export function onActiveSubagentsChange(listener: () => void): () => void {
+  getListeners().add(listener);
+  return () => void getListeners().delete(listener);
+}
+
 /** Return the number of nested subagents currently watched by this pi process. */
 export function getActiveSubagentCount(): number {
   return getActiveSubagentIds().size;
@@ -21,15 +46,20 @@ export function getActiveSubagentCount(): number {
 
 /** Mark one nested subagent as active. */
 export function markSubagentActive(id: string): void {
-  getActiveSubagentIds().add(id);
+  const ids = getActiveSubagentIds();
+  const before = ids.size;
+  ids.add(id);
+  if (ids.size !== before) notify();
 }
 
 /** Mark one nested subagent as settled or abandoned. */
 export function markSubagentInactive(id: string): void {
-  getActiveSubagentIds().delete(id);
+  if (getActiveSubagentIds().delete(id)) notify();
 }
 
 /** Test seam: clear all process-global active-subagent state. */
 export function clearActiveSubagents(): void {
+  const had = getActiveSubagentIds().size > 0;
   getActiveSubagentIds().clear();
+  if (had) notify();
 }
