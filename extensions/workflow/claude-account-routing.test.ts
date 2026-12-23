@@ -200,14 +200,17 @@ test('router: a rejected login stays recorded however many usage reports follow 
 });
 
 /** piLight with an isolated agent dir that enables rotation; `child` simulates a herdr subagent pane. */
-async function accountHarness(options: { chain?: string[]; child?: boolean; registry?: Record<string, unknown> } = {}) {
+async function accountHarness(options: { chain?: string[]; child?: boolean; registry?: Record<string, unknown>;
+  model?: { provider: string; id: string }; level?: string; claudeAccounts?: Record<string, unknown>; accounts?: (keyof typeof TOKENS)[];
+  /** Recreate the extension in the same process, as /reload does. */ reloaded?: boolean } = {}) {
   const agentDir = mkdtempSync(join(tmpdir(), 'pl-agent-'));
   writeFileSync(join(agentDir, 'pi-light-models.json'), JSON.stringify({ providers: { anthropic: BRIDGE_PROVIDER }, effort: { enabled: false },
-    claudeAccounts: { enabled: true }, ...(options.chain ? { controller: options.chain } : {}) }));
+    claudeAccounts: { enabled: true, ...options.claudeAccounts }, ...(options.chain ? { controller: options.chain } : {}) }));
   const dir = accountsDir(agentDir);
   mkdirSync(dir, { recursive: true });
-  saveAccount(dir, { name: 'personal', token: TOKENS.personal, source: 'setup-token' });
-  saveAccount(dir, { name: 'work', token: TOKENS.work, source: 'setup-token' });
+  for (const name of options.accounts ?? ['personal', 'work'] as const) saveAccount(dir, { name, token: TOKENS[name], source: 'setup-token' });
+  if (!options.reloaded) delete (globalThis as Record<symbol, unknown>)[Symbol.for('pi-light:subagent-requested-model')];
+  const selected = { model: options.model ?? { provider: 'pi-light', id: 'controller' }, level: options.level ?? 'medium' };
   const previous = { dir: process.env.PI_CODING_AGENT_DIR, child: process.env.PI_SUBAGENT_ID };
   process.env.PI_CODING_AGENT_DIR = agentDir;
   if (options.child) process.env.PI_SUBAGENT_ID = 'test-child'; else delete process.env.PI_SUBAGENT_ID;
@@ -221,13 +224,18 @@ async function accountHarness(options: { chain?: string[]; child?: boolean; regi
     events: createEventBus(),
     on(name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) { events.set(name, [...events.get(name) ?? [], handler]); return () => {}; },
     registerCommand(name: string, command: Parameters<ExtensionAPI['registerCommand']>[1]) { commands.set(name, command); }, registerTool() {}, registerFlag() {}, registerEntryRenderer() {}, registerMessageRenderer() {},
-    getAllTools: () => [], setActiveTools() {}, sendMessage() {}, appendEntry() {}, setThinkingLevel() {},
+    getAllTools: () => [], setActiveTools() {}, sendMessage() {}, appendEntry() {}, setThinkingLevel(level: string) { selected.level = level; }, getThinkingLevel: () => selected.level,
     registerVirtualModel(definition: typeof virtual) { virtual = definition; },
     registerProvider(name: string, config: Parameters<ExtensionAPI['registerProvider']>[1]) { providers.set(name, config); },
-    async setModel() { return true; },
+    async setModel(model: { provider: string; id: string }) {
+      selected.model = { provider: model.provider, id: model.id };
+      selected.level = 'low'; // Pi applies the new model's own default level
+      await emit('model_select', { model, source: 'set' });
+      return true;
+    },
   } as unknown as ExtensionAPI;
   const ctx = {
-    mode: 'rpc', hasUI: false, cwd: '/tmp', model: { provider: 'pi-light', id: 'controller' }, isIdle: () => true, hasPendingMessages: () => false,
+    mode: 'rpc', hasUI: false, cwd: '/tmp', get model() { return selected.model; }, isIdle: () => true, hasPendingMessages: () => false,
     sessionManager: { getSessionId: () => 'pi-session-1' },
     modelRegistry: { ...registry, ...options.registry, find: (provider: string, id: string) => provider === ACCOUNT_PROVIDER && !providers.has(ACCOUNT_PROVIDER) ? undefined : registry.find(provider, id) },
     ui: { notify(text: string) { notifications.push(text); }, setStatus() {}, setWidget() {} },
@@ -248,18 +256,18 @@ async function accountHarness(options: { chain?: string[]; child?: boolean; regi
     const result = await virtual!.route({ model: { provider: 'pi-light', id: 'controller' }, thinkingLevel: 'high', messages: [], ...request } as never, ctx);
     return `${result.model.provider}/${result.model.id}`;
   };
-  const stream = () => providers.get(ACCOUNT_PROVIDER)!.streamSimple!({ provider: ACCOUNT_PROVIDER, id: OPUS } as never, {} as never, { sessionId: 'pi-session-1' } as never);
-  const settle = (errorMessage: string, content: unknown[] = []) => emit('agent_before_settle', {
+  const stream = (id = OPUS) => providers.get(ACCOUNT_PROVIDER)!.streamSimple!({ provider: ACCOUNT_PROVIDER, id } as never, {} as never, { sessionId: 'pi-session-1' } as never);
+  const settle = (errorMessage: string, content: unknown[] = [], id = OPUS) => emit('agent_before_settle', {
     type: 'agent_before_settle', outcome: 'error', entries: [], continue: false,
     context: { contextEntries: [
       { sourceEntry: { id: 'user-1' }, messages: [{ role: 'user', content: 'Task' }] },
-      { sourceEntry: { id: 'failed-1' }, messages: [{ role: 'assistant', provider: BRIDGE_PROVIDER, model: OPUS, stopReason: 'error', errorMessage, content }] },
+      { sourceEntry: { id: 'failed-1' }, messages: [{ role: 'assistant', provider: BRIDGE_PROVIDER, model: id, stopReason: 'error', errorMessage, content }] },
     ] },
   });
   const failedRetry = (errorMessage: string, content: unknown[] = []) => ({ reason: 'retry', failed: { model: { provider: BRIDGE_PROVIDER, id: OPUS }, thinkingLevel: 'medium',
     message: { role: 'assistant', stopReason: 'error', errorMessage, content } } });
   const command = (name: string, args = '') => commands.get(name)!.handler(args, ctx as never);
-  return { route, stream, settle, failedRetry, streams, notifications, dir, providers, emit, command };
+  return { route, stream, settle, failedRetry, streams, notifications, dir, providers, emit, command, selected };
 }
 
 test('controller: the route serves Claude through the account wrapper and keeps the account for continuations', async () => {
@@ -927,4 +935,74 @@ test('priority: Mythos overflows to personal and returns to work only at a user 
   assert.equal(await router.pick(true, MYTHOS), 'work');
   assert.match(notes.at(-1)!, /personal -> work \(work has priority and is available again\)/);
   assert.equal(new StateStore(dir).read().pins.s1.left, undefined, 'healthy personal is not marked as left');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Subagents with a requested Claude model run through account rotation too
+
+const BY_ACCOUNT = { models: SHARED_MYTHOS, priority: ['work', 'personal'] };
+const VIRTUAL = { provider: 'pi-light', id: 'controller' };
+
+test('subagent: a requested Claude model runs through its accounts, with overflow, and never becomes another model', async () => {
+  const harness = await accountHarness({ child: true, claudeAccounts: BY_ACCOUNT, model: { provider: BRIDGE_PROVIDER, id: MYTHOS }, level: 'high' });
+  assert.deepEqual(harness.selected, { model: VIRTUAL, level: 'high' }, 'routed by pi-light, thinking level kept');
+  assert.equal(await harness.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${MYTHOS}`);
+  harness.stream(MYTHOS);
+  assert.equal(harness.streams.at(-1)!.env!.CLAUDE_CODE_OAUTH_TOKEN, TOKENS.work);
+  const moved = await harness.settle('Claude quota exceeded — rate limit', [], MYTHOS) as { continue: boolean };
+  assert.equal(moved.continue, true);
+  assert.equal(await harness.route({ reason: 'continuation' }), `${ACCOUNT_PROVIDER}/${MYTHOS}`);
+  harness.stream(MYTHOS);
+  assert.equal(harness.streams.at(-1)!.env!.CLAUDE_CODE_OAUTH_TOKEN, TOKENS.personal);
+  assert.equal(await harness.settle('Claude quota exceeded — rate limit', [], MYTHOS), undefined, 'no account left: the run ends');
+  await assert.rejects(harness.route({ reason: 'user' }), /no Claude account is available/);
+});
+
+test('subagent: requested Fable and Opus use the accounts the config gives them', async () => {
+  for (const id of [FABLE, OPUS]) {
+    const harness = await accountHarness({ child: true, claudeAccounts: BY_ACCOUNT, model: { provider: BRIDGE_PROVIDER, id } });
+    assert.equal(await harness.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${id}`);
+    harness.stream(id);
+    assert.equal(harness.streams.at(-1)!.env!.CLAUDE_CODE_OAUTH_TOKEN, TOKENS.personal);
+  }
+});
+
+test('subagent: a non-Claude model, and a Claude model without any stored account, keep the requested model', async () => {
+  const gpt = { provider: 'openai-codex', id: 'gpt-6.1-sol' };
+  const mythos = { provider: BRIDGE_PROVIDER, id: MYTHOS };
+  // Every real launch with a requested model carries the flag; without it the child runs on the controller.
+  process.argv.push('--model', 'x');
+  try {
+    assert.deepEqual((await accountHarness({ child: true, model: gpt, level: 'high' })).selected, { model: gpt, level: 'high' });
+    assert.deepEqual((await accountHarness({ child: true, model: mythos, accounts: [] })).selected.model, mythos);
+  } finally { process.argv.splice(-2); }
+});
+
+test('subagent: a model picked by hand in the pane replaces the requested one', async () => {
+  const harness = await accountHarness({ child: true, claudeAccounts: BY_ACCOUNT, model: { provider: BRIDGE_PROVIDER, id: MYTHOS } });
+  harness.selected.model = { provider: BRIDGE_PROVIDER, id: FABLE };
+  await harness.emit('model_select', { model: { provider: BRIDGE_PROVIDER, id: FABLE }, source: 'set' });
+  assert.deepEqual(harness.selected.model, VIRTUAL);
+  assert.equal(await harness.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${FABLE}`);
+  await harness.emit('model_select', { model: VIRTUAL, source: 'set' });
+  assert.equal(await harness.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${OPUS}`, 'the controller list is back');
+});
+
+test('subagent: /reload keeps the requested model, and a controller pick before it is kept too', async () => {
+  const start = { child: true, claudeAccounts: BY_ACCOUNT };
+  const first = await accountHarness({ ...start, model: { provider: BRIDGE_PROVIDER, id: MYTHOS } });
+  assert.deepEqual(first.selected.model, VIRTUAL);
+  const second = await accountHarness({ ...start, reloaded: true, level: 'high' });
+  assert.deepEqual(second.selected, { model: VIRTUAL, level: 'high' });
+  assert.equal(await second.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${MYTHOS}`);
+  // Rotation turned off meanwhile: still the requested model, on the bridge's own login.
+  const off = await accountHarness({ child: true, claudeAccounts: { enabled: false }, reloaded: true });
+  assert.equal(await off.route({ reason: 'user' }), `${BRIDGE_PROVIDER}/${MYTHOS}`);
+  await off.emit('model_select', { model: VIRTUAL, source: 'set' });
+  const third = await accountHarness({ ...start, reloaded: true });
+  assert.equal(await third.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${OPUS}`);
+  // A main session never takes over a subagent's request.
+  await accountHarness({ ...start, model: { provider: BRIDGE_PROVIDER, id: MYTHOS } });
+  const main = await accountHarness({ claudeAccounts: BY_ACCOUNT, reloaded: true });
+  assert.equal(await main.route({ reason: 'user' }), `${ACCOUNT_PROVIDER}/${OPUS}`);
 });

@@ -45,6 +45,16 @@ export function hasModelFlag(argv = process.argv.slice(2)): boolean {
 const NO_ACCOUNT = 'no Claude account is available (each is blocked, rejected or holding its 10% reserve)';
 const FAILURE_TEXT = { limit: 'hit its usage limit', auth: 'login was rejected', model: 'cannot run this model' } as const;
 
+/**
+ * Claude model this subagent process was asked to run. /reload and /new recreate the extension while the
+ * virtual controller stays selected, so the request is kept on the process, not in the extension.
+ */
+const REQUESTED_MODEL = Symbol.for('pi-light:subagent-requested-model');
+const requestedModel = {
+  get: () => (globalThis as Record<symbol, unknown>)[REQUESTED_MODEL] as string | undefined,
+  set: (model: string | undefined) => { (globalThis as Record<symbol, unknown>)[REQUESTED_MODEL] = model; },
+};
+
 function registerControllerModel(pi: ExtensionAPI, controllerChain: () => readonly string[], cooldowns: Cooldowns,
   onRoute?: (ctx: ExtensionContext, decision: ControllerRouteDecision) => void, accounts?: ClaudeAccountRouter,
   codex?: CodexUsageMonitor): void {
@@ -276,29 +286,60 @@ export default function piLight(pi: ExtensionAPI): void {
   if (isOneShotInvocation() || herdrChild) {
     // One-shot children (-p jobs, headless subagents) and herdr subagent panes keep their own policy and
     // requested model. They only need the virtual controller model to resolve (with account rotation
-    // when enabled); nothing else is installed.
+    // when enabled); nothing else is installed. A subagent whose requested model is a claude-bridge one
+    // still runs only that model, but through the virtual model, so account rotation picks its login.
     const config = loadModelChains();
     const childAccounts = createAccounts(config);
     const childCooldowns = new Cooldowns();
-    registerControllerModel(pi, () => config.chains.controller, childCooldowns, undefined, childAccounts,
-      createCodexMonitor(() => config.chains.controller));
+    // The Claude model this subagent was asked to run: its whole list, so it never becomes another model.
+    let requested = herdrChild ? requestedModel.get() : undefined;
+    const request = (model: string | undefined) => { requested = model; requestedModel.set(model); };
+    let selfSelecting = false;
+    const childChain = () => requested ? [requested] : config.chains.controller;
+    registerControllerModel(pi, childChain, childCooldowns, undefined, childAccounts, createCodexMonitor(childChain));
     // Children get the same settle-time failover (accounts, then models) as the main controller.
-    const childFailover = createSettleFailover(() => config.chains.controller, childCooldowns, childAccounts);
+    const childFailover = createSettleFailover(childChain, childCooldowns, childAccounts);
     pi.on('agent_before_settle', (event, ctx) => childFailover.beforeSettle(event, ctx));
     pi.on('agent_settled', () => childFailover.reset());
     installSessionTitle(pi, config.sessionTitle);
+    /** Install the account wrapper and move a claude-bridge selection onto it, keeping its thinking level. */
+    const serveAccounts = async (accounts: ClaudeAccountRouter, selected: ModelLike, ctx: ExtensionContext) => {
+      const claude = herdrChild && selected?.provider === BRIDGE_PROVIDER ? modelRef(selected) : undefined;
+      const notice = installAccounts(pi, accounts, sessionChain(config.chains.controller, claude ?? requested), ctx);
+      if (notice) ctx.ui.notify(notice, 'warning');
+      // Without a usable account file the bridge keeps its own login, as before.
+      if (!claude || !accounts.serving) return;
+      const level = pi.getThinkingLevel();
+      const virtual = ctx.modelRegistry.find(VIRTUAL_CONTROLLER.provider, VIRTUAL_CONTROLLER.id);
+      request(claude);
+      selfSelecting = true;
+      let routed = false;
+      try { routed = !!virtual && await pi.setModel(virtual); } finally {
+        selfSelecting = false;
+        if (!routed) request(undefined);
+      }
+      if (routed) pi.setThinkingLevel(level);
+      else ctx.ui.notify(`Claude account rotation could not serve ${claude}; it uses the bridge's own login.`, 'warning');
+    };
+    if (herdrChild && (childAccounts || requested)) {
+      // A model picked by hand in a subagent pane replaces the requested one.
+      pi.on('model_select', async (event, ctx) => {
+        if (selfSelecting) return;
+        request(undefined);
+        if (childAccounts) await serveAccounts(childAccounts, event.model, ctx);
+      });
+    }
     if (childAccounts || herdrChild) {
       pi.on('session_start', async (_event, ctx) => {
-        if (childAccounts) {
-          const notice = installAccounts(pi, childAccounts, config.chains.controller, ctx);
-          if (notice) ctx.ui.notify(notice, 'warning');
-        }
+        // The kept request belongs to the virtual controller; any other selection replaces it.
+        if (herdrChild && !isVirtualController(ctx.model)) request(undefined);
+        if (childAccounts) await serveAccounts(childAccounts, ctx.model, ctx);
         if (!herdrChild) return;
         // `--model <base>:<explicit>:<agentdef>`: Pi applied the outer level; the explicit one wins.
         const explicit = innerExplicitLevel(process.argv.slice(2));
         if (explicit) pi.setThinkingLevel(explicit as Parameters<ExtensionAPI['setThinkingLevel']>[0]);
         // A herdr child without an explicit --model (user request or agent def) runs on the controller chain.
-        if (hasModelFlag() || isVirtualController(ctx.model)) return;
+        if (requested || hasModelFlag() || isVirtualController(ctx.model)) return;
         const virtual = ctx.modelRegistry.find(VIRTUAL_CONTROLLER.provider, VIRTUAL_CONTROLLER.id);
         if (!virtual || !await pi.setModel(virtual)) ctx.ui.notify('Controller fallback model unavailable; subagent keeps the default model.', 'warning');
       });
