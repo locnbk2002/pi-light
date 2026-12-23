@@ -708,7 +708,7 @@ const SubagentParams = Type.Object({
   model: Type.Optional(
     Type.String({
       description:
-        "Model override (overrides agent default). Use the provider/id form, e.g. 'anthropic/claude-opus-5-5'. A bare id combined with the agent's thinking level is fuzzy-matched by pi and can resolve to an unconfigured provider.",
+        "Model override (overrides agent default). Use the provider/id form, e.g. 'anthropic/claude-opus-5-6'. A bare id combined with the agent's thinking level is fuzzy-matched by pi and can resolve to an unconfigured provider.",
     }),
   ),
   skills: Type.Optional(

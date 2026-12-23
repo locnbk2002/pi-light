@@ -14,7 +14,7 @@ const HOUR = 3600_000;
 const NOW = Date.UTC(2026, 10, 11, 2, 0);
 const TOKENS = { personal: `sk-ant-oat01-${'p'.repeat(86)}-pA`, work: `sk-ant-oat01-${'w'.repeat(86)}-wA`,
   personal2: `sk-ant-oat01-${'q'.repeat(86)}-qA` };
-const OPUS = 'claude-opus-5-5';
+const OPUS = 'claude-opus-5-6';
 const SOL = 'openai-codex/gpt-6.1-sol';
 const REBUILD = Symbol.for('claude-bridge:markRebuildHooks');
 const usageHeaders = (five: number, seven: number, sevenResetHours: number, status = 'allowed') => ({

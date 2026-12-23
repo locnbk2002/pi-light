@@ -127,7 +127,7 @@ Setup never overwrites an existing rule file; it reports when the file differs f
 
 ## Models
 
-The defaults are the controller `anthropic/claude-opus-5-5` with fallback `openai-codex/gpt-6.1-sol`. If a machine is logged in under other provider names, rename them in `~/.pi/agent/pi-light-models.json`:
+The defaults are the controller `anthropic/claude-opus-5-6` with fallback `openai-codex/gpt-6.1-sol`. If a machine is logged in under other provider names, rename them in `~/.pi/agent/pi-light-models.json`:
 
 ```json
 { "providers": { "anthropic": "claude-bridge", "openai-codex": "openai" } }

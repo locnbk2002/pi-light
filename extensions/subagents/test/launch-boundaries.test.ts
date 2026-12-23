@@ -280,7 +280,7 @@ describe("resume keeps the original run's model", () => {
       entry("model_change", "a", null, { provider: "openai", modelId: "gpt-6.1-sol" }),
       entry("thinking_level_change", "b", "a", { thinkingLevel: "low" }),
       // An abandoned branch that switched model and level.
-      entry("model_change", "c", "b", { provider: "anthropic", modelId: "claude-opus-5-5" }),
+      entry("model_change", "c", "b", { provider: "anthropic", modelId: "claude-opus-5-6" }),
       entry("thinking_level_change", "d", "c", { thinkingLevel: "high" }),
       // The active leaf branches back under the original selection.
       assistant("e", "b", "openai", "gpt-6.1-sol", "low"),
@@ -292,9 +292,9 @@ describe("resume keeps the original run's model", () => {
   it("sessionModelArg returns undefined for a child on the virtual controller", () => {
     const lines = [
       JSON.stringify({ type: "session", version: 3, id: "s" }),
-      entry("model_change", "a", null, { provider: "anthropic", modelId: "claude-opus-5-5" }),
+      entry("model_change", "a", null, { provider: "anthropic", modelId: "claude-opus-5-6" }),
       entry("model_change", "b", "a", { provider: "pi-light", modelId: "controller" }),
-      assistant("c", "b", "claude-bridge", "claude-opus-5-5", "medium"),
+      assistant("c", "b", "claude-bridge", "claude-opus-5-6", "medium"),
     ];
     assert.equal(sessionModelArg(lines.join("\n")), undefined);
   });
@@ -308,7 +308,7 @@ describe("resume keeps the original run's model", () => {
         entry("model_change", "p1", null, { provider: "pi-light", modelId: "controller" }),
         entry("thinking_level_change", "p2", "p1", { thinkingLevel: "high" }),
         entry("message", "p3", "p2", { message: { role: "user", content: [] } }),
-        assistant("p4", "p3", "claude-bridge", "claude-opus-5-5", "high"),
+        assistant("p4", "p3", "claude-bridge", "claude-opus-5-6", "high"),
         entry("message", "p5", "p4", { message: { role: "user", content: [] } }),
       ].join("\n") + "\n",
     );

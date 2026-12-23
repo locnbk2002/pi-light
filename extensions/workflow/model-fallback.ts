@@ -4,7 +4,7 @@ import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { validateAccountName, validateModelPattern, type AccountModels } from './claude-accounts.ts';
 
 /** The preferred controller: native Anthropic Opus. */
-export const MAIN_MODEL = { provider: 'anthropic', model: 'claude-opus-5-5' } as const;
+export const MAIN_MODEL = { provider: 'anthropic', model: 'claude-opus-5-6' } as const;
 
 /** Fallback chains are ordered 'provider/model' references; the first entry is preferred. */
 export type FallbackRole = 'controller';

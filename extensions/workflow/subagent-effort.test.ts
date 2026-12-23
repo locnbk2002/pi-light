@@ -18,7 +18,7 @@ test('precedence: explicit suffix > agent-definition thinking > judge', () => {
   assert.deepEqual(planSubagentEffort({}, { thinking: 'high' }), { action: 'set-model', model: CONTROLLER_MODEL, source: 'agent-def' });
   // Judge: the call's model, else the definition's model (kept, not replaced), else the controller.
   assert.deepEqual(planSubagentEffort({ model: SOL }), { action: 'judge', base: SOL });
-  assert.deepEqual(planSubagentEffort({}, { model: 'anthropic/claude-sonnet-5-5' }), { action: 'judge', base: 'anthropic/claude-sonnet-5-5' });
+  assert.deepEqual(planSubagentEffort({}, { model: 'anthropic/claude-sonnet-5-6' }), { action: 'judge', base: 'anthropic/claude-sonnet-5-6' });
   assert.deepEqual(planSubagentEffort({}), { action: 'judge', base: CONTROLLER_MODEL });
   assert.deepEqual(planSubagentEffort({ model: '  ' }), { action: 'judge', base: CONTROLLER_MODEL });
   assert.equal(CONTROLLER_MODEL, 'pi-light/controller');

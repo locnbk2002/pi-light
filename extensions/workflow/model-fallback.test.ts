@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Cooldowns, DEFAULT_CHAINS, sessionChain, DEFAULT_EFFORT, DEFAULT_SESSION_TITLE, isLimitOrCapacityError, loadModelChains, modelFamily, parseEffortSettings, parseModelChains, planCandidates,
   reviewerModel, routeController } from './model-fallback.ts';
 
-const OPUS = 'anthropic/claude-opus-5-5';
+const OPUS = 'anthropic/claude-opus-5-6';
 const SOL = 'openai-codex/gpt-6.1-sol';
 // Arbitrary model ids for chain-ordering tests.
 const ASTRA = 'openai-codex/gpt-6-astra';
@@ -132,9 +132,9 @@ test('virtual controller routing: sticky continuation, limit retry switches, non
 
 test('a providers map renames every chain entry for a machine logged in under other provider names', () => {
   const chains = parseModelChains({ providers: { anthropic: 'claude-bridge', 'openai-codex': 'openai' } });
-  assert.deepEqual(chains.controller, ['claude-bridge/claude-opus-5-5', 'openai/gpt-6.1-sol']);
-  assert.deepEqual(parseModelChains({ providers: { anthropic: 'claude-bridge' }, controller: ['anthropic/claude-opus-5-5'] }).controller,
-    ['claude-bridge/claude-opus-5-5'], 'explicit chains are renamed too');
+  assert.deepEqual(chains.controller, ['claude-bridge/claude-opus-5-6', 'openai/gpt-6.1-sol']);
+  assert.deepEqual(parseModelChains({ providers: { anthropic: 'claude-bridge' }, controller: ['anthropic/claude-opus-5-6'] }).controller,
+    ['claude-bridge/claude-opus-5-6'], 'explicit chains are renamed too');
   for (const bad of [{ providers: [] }, { providers: { anthropic: 7 } }, { providers: { 'Bad Name': 'x' } }, { providers: { anthropic: 'pi-light' } },
     { providers: { anthropic: 'openai-codex' }, controller: ['anthropic/x', 'openai-codex/x'] }]) {
     assert.throws(() => parseModelChains(bad));
@@ -142,18 +142,18 @@ test('a providers map renames every chain entry for a machine logged in under ot
 });
 
 test('cross-family reviewer: Opus work is reviewed by Sol, Sol work by Opus, renames keep the family', () => {
-  assert.equal(modelFamily('anthropic/claude-opus-5-5'), 'anthropic');
-  assert.equal(modelFamily('claude-bridge/claude-opus-5-5'), 'anthropic');
+  assert.equal(modelFamily('anthropic/claude-opus-5-6'), 'anthropic');
+  assert.equal(modelFamily('claude-bridge/claude-opus-5-6'), 'anthropic');
   assert.equal(modelFamily('openai-codex/gpt-6.1-sol'), 'openai');
   assert.equal(modelFamily('openai/o4-mini'), 'openai');
   assert.equal(modelFamily('local/llama-3'), 'local');
-  assert.equal(reviewerModel(DEFAULT_CHAINS, 'anthropic/claude-opus-5-5'), 'openai-codex/gpt-6.1-sol');
-  assert.equal(reviewerModel(DEFAULT_CHAINS, 'openai-codex/gpt-6.1-sol'), 'anthropic/claude-opus-5-5');
+  assert.equal(reviewerModel(DEFAULT_CHAINS, 'anthropic/claude-opus-5-6'), 'openai-codex/gpt-6.1-sol');
+  assert.equal(reviewerModel(DEFAULT_CHAINS, 'openai-codex/gpt-6.1-sol'), 'anthropic/claude-opus-5-6');
   // Sol unavailable: no other-family model is left, never a same-family one.
-  assert.equal(reviewerModel(DEFAULT_CHAINS, 'anthropic/claude-opus-5-5', m => !m.endsWith('gpt-6.1-sol')), undefined);
-  assert.equal(reviewerModel(DEFAULT_CHAINS, 'anthropic/claude-opus-5-5', m => modelFamily(m) === 'anthropic'), undefined);
+  assert.equal(reviewerModel(DEFAULT_CHAINS, 'anthropic/claude-opus-5-6', m => !m.endsWith('gpt-6.1-sol')), undefined);
+  assert.equal(reviewerModel(DEFAULT_CHAINS, 'anthropic/claude-opus-5-6', m => modelFamily(m) === 'anthropic'), undefined);
   const renamed = parseModelChains({ providers: { anthropic: 'claude-bridge' } });
-  assert.equal(reviewerModel(renamed, 'openai-codex/gpt-6.1-sol'), 'claude-bridge/claude-opus-5-5');
+  assert.equal(reviewerModel(renamed, 'openai-codex/gpt-6.1-sol'), 'claude-bridge/claude-opus-5-6');
 });
 
 test('effort settings: defaults, overrides and provider renames of the judge chain', () => {
@@ -183,10 +183,10 @@ test('config isolation: invalid effort settings leave custom chains and renames 
   const folder = await mkdtemp(join(tmpdir(), 'pi-light-models-'));
   try {
     const path = join(folder, 'pi-light-models.json');
-    const custom = { providers: { anthropic: 'claude-bridge' }, controller: ['anthropic/claude-opus-5-5', SOL] };
+    const custom = { providers: { anthropic: 'claude-bridge' }, controller: ['anthropic/claude-opus-5-6', SOL] };
     await writeFile(path, JSON.stringify({ ...custom, effort: { timeoutMs: 'slow' } }));
     let loaded = loadModelChains(path);
-    assert.deepEqual(loaded.chains.controller, ['claude-bridge/claude-opus-5-5', SOL], 'controller routing unchanged');
+    assert.deepEqual(loaded.chains.controller, ['claude-bridge/claude-opus-5-6', SOL], 'controller routing unchanged');
     assert.equal(loaded.error, undefined);
     assert.equal(loaded.effort.enabled, false);
     assert.match(loaded.effortError!, /timeoutMs/);
@@ -204,13 +204,13 @@ test('the judge chain never feeds the reviewer or controller chains', () => {
   const chains = parseModelChains({ judge: ['openai-codex/gpt-5.6-luna'] });
   assert.deepEqual(chains, DEFAULT_CHAINS);
   assert.equal('judge' in chains, false);
-  assert.equal(reviewerModel(chains, 'openai-codex/gpt-6.1-sol', m => m !== 'anthropic/claude-opus-5-5' && m !== 'anthropic/claude-fable-5-2'), undefined,
+  assert.equal(reviewerModel(chains, 'openai-codex/gpt-6.1-sol', m => m !== 'anthropic/claude-opus-5-6' && m !== 'anthropic/claude-fable-5-2'), undefined,
     'no judge model is offered as a reviewer');
 });
 
 test('sessionChain puts a session pick first and keeps the configured list behind it once', () => {
-  const configured = ['anthropic/claude-opus-5-5', 'openai-codex/gpt-6.1-sol'];
+  const configured = ['anthropic/claude-opus-5-6', 'openai-codex/gpt-6.1-sol'];
   assert.equal(sessionChain(configured, undefined), configured);
-  assert.deepEqual(sessionChain(configured, 'openai-codex/gpt-6.1-sol'), ['openai-codex/gpt-6.1-sol', 'anthropic/claude-opus-5-5']);
+  assert.deepEqual(sessionChain(configured, 'openai-codex/gpt-6.1-sol'), ['openai-codex/gpt-6.1-sol', 'anthropic/claude-opus-5-6']);
   assert.deepEqual(sessionChain(configured, 'anthropic/claude-fable-5-2'), ['anthropic/claude-fable-5-2', ...configured]);
 });

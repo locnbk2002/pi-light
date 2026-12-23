@@ -95,7 +95,7 @@ test('herdr subagent panes keep their requested model and default to the control
 });
 
 test('controller uses native Anthropic Opus', () => {
-  assert.deepEqual(MAIN_MODEL, { provider: 'anthropic', model: 'claude-opus-5-5' });
+  assert.deepEqual(MAIN_MODEL, { provider: 'anthropic', model: 'claude-opus-5-6' });
 });
 
 function extensionHarness() {
@@ -276,7 +276,7 @@ test('GPT reserve: a plain retry moves off GPT when nothing was shown, and is re
   const { route, solRetry } = await codexReserveHarness(t);
   assert.deepEqual((await route(solRetry('connection reset: stream ended'))).model, physical(OPUS_REF));
   await assert.rejects(Promise.resolve().then(() => route(solRetry('connection reset: stream ended', [{ type: 'text', text: 'Half an answer' }]))),
-    /not repeated\. Your next prompt uses anthropic\/claude-opus-5-5/);
+    /not repeated\. Your next prompt uses anthropic\/claude-opus-5-6/);
 });
 
 test('GPT reserve: a GPT limit error still cools GPT, so an unreadable usage reply later does not send prompts back to it', async t => {
