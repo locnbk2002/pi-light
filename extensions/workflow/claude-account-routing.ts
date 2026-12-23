@@ -68,6 +68,7 @@ export class ClaudeAccountRouter {
   private readonly store: StateStore;
   private readonly now: () => number;
   private readonly models?: AccountModels;
+  private readonly priority: readonly string[];
   private accounts: StoredAccount[] = [];
   private problems: string[] = [];
   private session = 'default';
@@ -98,12 +99,15 @@ export class ClaudeAccountRouter {
   notify: (text: string, level: 'info' | 'warning' | 'error') => void = () => {};
   status: (text: string | undefined) => void = () => {};
 
-  /** `models` maps account names to the model ids they serve; without it every account serves every model. */
-  constructor(dir: string, now: () => number = Date.now, store = new StateStore(dir), models?: AccountModels) {
+  /** `models` maps account names to the model ids they serve; without it every account serves every model.
+   * `priority` lists accounts from most to least preferred where several serve a model. */
+  constructor(dir: string, now: () => number = Date.now, store = new StateStore(dir), models?: AccountModels,
+    priority: readonly string[] = []) {
     this.dir = dir;
     this.now = now;
     this.store = store;
     this.models = models;
+    this.priority = priority;
     this.reload();
   }
 
@@ -233,15 +237,16 @@ export class ClaudeAccountRouter {
 
   /**
    * Account for the next request. `boundary` (new user turn, retry or failover) may move the session;
-   * continuations keep their account. Undefined means every account is blocked, failed or in reserve.
+   * continuations keep their account. Only a new user turn (`reclaim`) may return a healthy session to a
+   * higher-priority account: a retry must not move, since it may not repeat visible output. Undefined means every account is blocked, failed or in reserve.
    */
-  async pick(boundary: boolean, model?: string): Promise<string | undefined> {
-    const choice = await this.choose(boundary, model);
-    if (choice.changed && choice.account) this.notify(`Claude account: ${choice.previous} -> ${choice.account} (${choice.previous} is limited or in its 10% reserve).`, 'info');
+  async pick(boundary: boolean, model?: string, reclaim = boundary): Promise<string | undefined> {
+    const choice = await this.choose(boundary, model, reclaim);
+    if (choice.changed && choice.account) this.notify(`Claude account: ${choice.previous} -> ${choice.account} (${choice.reclaimed ? `${choice.account} has priority and is available again` : `${choice.previous} is limited or in its 10% reserve`}).`, 'info');
     return choice.account;
   }
 
-  private async choose(boundary: boolean, model?: string): Promise<AccountChoice> {
+  private async choose(boundary: boolean, model?: string, reclaim = false): Promise<AccountChoice> {
     const now = this.now();
     this.store.prune(now);
     const state = this.store.read();
@@ -255,7 +260,7 @@ export class ClaudeAccountRouter {
     const foreign = boundary && !!stored && (seen === undefined || stored.at > seen);
     const own = this.pins.get(key);
     if (own && !foreign) state.pins[key] = { ...own };
-    const choice = chooseAccount(state, key, this.candidates(model), now, boundary, model);
+    const choice = chooseAccount(state, key, this.candidates(model), now, boundary, model, this.priority, reclaim);
     const pin = state.pins[key];
     if (pin) this.pins.set(key, { ...pin }); else this.pins.delete(key);
     // Only a boundary writes the pin, so a continuation never overwrites another process's newer pin for

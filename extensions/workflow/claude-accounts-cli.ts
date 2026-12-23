@@ -81,7 +81,7 @@ async function main(argv: string[]): Promise<void> {
   }
   if (command === 'status') {
     const { claudeAccounts } = loadModelChains();
-    for (const line of new ClaudeAccountRouter(dir, undefined, undefined, claudeAccounts.models).describe()) console.log(line);
+    for (const line of new ClaudeAccountRouter(dir, undefined, undefined, claudeAccounts.models, claudeAccounts.priority).describe()) console.log(line);
     return;
   }
   if (command === 'remove') {

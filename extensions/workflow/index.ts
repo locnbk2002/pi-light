@@ -103,7 +103,7 @@ function registerControllerModel(pi: ExtensionAPI, controllerChain: () => readon
         }
         decision ??= decide();
         if (!account && isClaude(decision.model)) {
-          account = await accounts!.pick(request.reason === 'user' || request.reason === 'retry', splitModel(decision.model).id);
+          account = await accounts!.pick(request.reason === 'user' || request.reason === 'retry', splitModel(decision.model).id, request.reason === 'user');
           if (!account) {
             // No managed account: never let Claude run on the bridge's own login. Route among the other models.
             const others = chain.filter(model => !isClaude(model));
@@ -247,7 +247,7 @@ function createCodexMonitor(chain: () => readonly string[]): CodexUsageMonitor {
 
 function createAccounts(config: ModelConfig): ClaudeAccountRouter | undefined {
   return config.claudeAccounts.enabled
-    ? new ClaudeAccountRouter(accountsDir(getAgentDir()), undefined, undefined, config.claudeAccounts.models) : undefined;
+    ? new ClaudeAccountRouter(accountsDir(getAgentDir()), undefined, undefined, config.claudeAccounts.models, config.claudeAccounts.priority) : undefined;
 }
 
 /**

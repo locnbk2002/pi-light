@@ -343,21 +343,27 @@ function weeklyDrain(window: UsageWindow | undefined, now: number): number {
 }
 
 /**
- * Usable accounts outside the reserve, best first: cool 5-hour window, measured before unmeasured,
- * highest weekly drain, lower 5-hour use, then name for a stable order.
+ * Usable accounts outside the reserve, best first: configured priority, cool 5-hour window, measured
+ * before unmeasured, highest weekly drain, lower 5-hour use, then name for a stable order.
  */
 export function rankAccounts(state: AccountsState, candidates: readonly Candidate[], now: number, left: readonly string[] = [],
-  model?: string): string[] {
+  model?: string, priority: readonly string[] = []): string[] {
   const scored = candidates
     .filter(candidate => isUsable(state, candidate, now, model) && !inReserve(state, candidate.name, now, left.includes(candidate.name), model))
     .map(candidate => {
       const usage = state.accounts[candidate.name]?.usage;
       const fiveHour = effectiveUsed(usage?.fiveHour, now) ?? 0;
-      return { name: candidate.name, hot: fiveHour >= HOT_FIVE_HOUR ? 1 : 0, unmeasured: usage ? 0 : 1,
+      return { name: candidate.name, priority: priorityOf(priority, candidate.name), hot: fiveHour >= HOT_FIVE_HOUR ? 1 : 0, unmeasured: usage ? 0 : 1,
         drain: weeklyDrain(usage?.sevenDay, now), fiveHour };
     });
-  scored.sort((a, b) => a.hot - b.hot || a.unmeasured - b.unmeasured || b.drain - a.drain || a.fiveHour - b.fiveHour || a.name.localeCompare(b.name));
+  scored.sort((a, b) => a.priority - b.priority || a.hot - b.hot || a.unmeasured - b.unmeasured || b.drain - a.drain || a.fiveHour - b.fiveHour || a.name.localeCompare(b.name));
   return scored.map(item => item.name);
+}
+
+/** Position in the configured priority list (0 is best); accounts it does not name share the last place. */
+function priorityOf(priority: readonly string[], name: string): number {
+  const index = priority.indexOf(name);
+  return index < 0 ? priority.length : index;
 }
 
 export interface AccountChoice {
@@ -365,23 +371,33 @@ export interface AccountChoice {
   account?: string;
   previous?: string;
   changed: boolean;
+  /** The session returned to an account with a higher configured priority; the previous one is healthy. */
+  reclaimed?: true;
 }
 
 /**
  * Pick the account for one request of a session and update its pin.
  * - `boundary` (a new user turn, or a failover) may re-rank; otherwise a usable pin is kept so a turn
  *   never changes account midway.
- * - At a boundary a pinned account stays while it is usable and outside the reserve.
+ * - At a boundary a pinned account stays while it is usable and outside the reserve, unless `reclaim`
+ *   (a new user turn) finds an available account with a higher configured priority.
  */
 export function chooseAccount(state: AccountsState, session: string, candidates: readonly Candidate[], now: number,
-  boundary: boolean, model?: string): AccountChoice {
+  boundary: boolean, model?: string, priority: readonly string[] = [], reclaim = false): AccountChoice {
   const pin = state.pins[session];
   const pinned = pin && candidates.find(candidate => candidate.name === pin.account);
   if (pinned && isUsable(state, pinned, now, model) && (!boundary || !inReserve(state, pinned.name, now, false, model))) {
+    const best = boundary && reclaim ? rankAccounts(state, candidates, now, pin.left ?? [], model, priority)[0] : undefined;
+    if (best !== undefined && priorityOf(priority, best) < priorityOf(priority, pinned.name)) {
+      // The account it leaves is healthy, so it is not held to the stricter return thresholds.
+      const left = (pin.left ?? []).filter(name => name !== best);
+      state.pins[session] = { account: best, at: now, ...(left.length ? { left } : {}) };
+      return { account: best, previous: pinned.name, changed: true, reclaimed: true };
+    }
     pin.at = now;
     return { account: pinned.name, previous: pinned.name, changed: false };
   }
-  const ranked = rankAccounts(state, candidates, now, pin?.left ?? [], model);
+  const ranked = rankAccounts(state, candidates, now, pin?.left ?? [], model, priority);
   const account = ranked[0];
   if (!account) return { previous: pin?.account, changed: false };
   const left = pin && pin.account !== account ? [...new Set([...(pin.left ?? []), pin.account])].filter(name => name !== account) : pin?.left;

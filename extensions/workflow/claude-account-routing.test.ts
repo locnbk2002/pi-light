@@ -867,3 +867,64 @@ test('router by model: a nested route for another model (compaction) does not mo
   assert.deepEqual(await router.failover('model', "There's an issue with the selected model", MYTHOS), { failed: 'work', next: undefined });
   assert.equal(new StateStore(dir).read().accounts.personal, undefined, 'personal is untouched');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Account priority: Mythos on work first, personal as overflow
+
+const SHARED_MYTHOS = { work: ['claude-mythos-*'], personal: ['claude-mythos-*', '*'] };
+
+function startPriorityRouter(dir: string, registry: ExtensionContext['modelRegistry'], now: () => number = () => NOW) {
+  const router = new ClaudeAccountRouter(dir, now, undefined, SHARED_MYTHOS, ['work', 'personal']);
+  router.startSession('s1', registry);
+  return router;
+}
+
+test('settings: claudeAccounts.priority lists accounts in order and rejects bad entries', () => {
+  const parse = (priority: unknown) => parseClaudeAccountSettings({ claudeAccounts: { enabled: true, models: SHARED_MYTHOS, priority } });
+  assert.deepEqual(parse(['work', 'personal']).claudeAccounts.priority, ['work', 'personal']);
+  assert.match(parse([]).error!, /non-empty/);
+  assert.match(parse('work').error!, /non-empty/);
+  assert.match(parse(['work', 'work']).error!, /twice/);
+  assert.match(parse(['wrok']).error!, /does not list/);
+  assert.match(parse(['Work']).error!, /Account names/);
+});
+
+test('priority: work serves Mythos first even when ranking prefers personal; other models stay on personal', async () => {
+  const dir = accountDir();
+  const store = new StateStore(dir);
+  store.addUsage('work', reserveSample(NOW, 0.87)); // hot, but outside its reserve
+  store.addUsage('personal', reserveSample(NOW, 0.1));
+  const router = startPriorityRouter(dir, fakeRegistry().registry);
+  assert.equal(await router.pick(true, MYTHOS), 'work');
+  assert.equal(await router.pick(true, FABLE), 'personal');
+  assert.equal(await router.pick(true, OPUS), 'personal');
+  store.addBlock('personal', NOW + HOUR, 'limit');
+  assert.equal(await router.pick(true, OPUS), undefined, 'work never serves other models');
+});
+
+test('priority: Mythos overflows to personal and returns to work only at a user turn, once work is available', async () => {
+  const dir = accountDir();
+  let now = NOW;
+  const { registry, streams } = fakeRegistry();
+  const router = startPriorityRouter(dir, registry, () => now);
+  const notes: string[] = [];
+  router.notify = text => { notes.push(text); };
+  const config = router.providerConfig([MYTHOS])!;
+  const stream = () => config.streamSimple!({ provider: ACCOUNT_PROVIDER, id: MYTHOS } as never, {} as never, {} as never);
+  assert.equal(await router.pick(true, MYTHOS), 'work');
+  stream();
+  assert.deepEqual(await router.failover('limit', '429 rate_limit_error', MYTHOS), { failed: 'work', next: 'personal' });
+  stream();
+  assert.equal(streams[1].env!.CLAUDE_CODE_OAUTH_TOKEN, TOKENS.personal);
+  assert.equal(await router.pick(true, MYTHOS), 'personal', 'work is still blocked');
+  now += HOUR; // the default 30-minute block is over
+  assert.equal(await router.pick(false, MYTHOS), 'personal', 'a continuation never moves');
+  assert.equal(await router.pick(true, MYTHOS, false), 'personal', 'a retry never moves a healthy session');
+  new StateStore(dir).addUsage('work', { at: now, fiveHour: { used: 0.86, resetsAt: now + HOUR } });
+  assert.equal(await router.pick(true, MYTHOS), 'personal', 'work must drop below the return threshold');
+  now += 1;
+  new StateStore(dir).addUsage('work', { at: now, fiveHour: { used: 0.2, resetsAt: now + HOUR } });
+  assert.equal(await router.pick(true, MYTHOS), 'work');
+  assert.match(notes.at(-1)!, /personal -> work \(work has priority and is available again\)/);
+  assert.equal(new StateStore(dir).read().pins.s1.left, undefined, 'healthy personal is not marked as left');
+});

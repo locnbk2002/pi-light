@@ -226,6 +226,8 @@ export interface ClaudeAccountSettings {
   enabled: boolean;
   /** Account name -> model id patterns it serves; absent means every account serves every model. */
   models?: AccountModels;
+  /** Accounts from most to least preferred, used where several serve a model; absent means rotate by quota. */
+  priority?: readonly string[];
 }
 const ACCOUNTS_OFF: ClaudeAccountSettings = Object.freeze({ enabled: false });
 
@@ -243,16 +245,28 @@ function parseAccountModels(raw: unknown): AccountModels {
   return Object.freeze(models);
 }
 
+function parseAccountPriority(raw: unknown, models: AccountModels | undefined): readonly string[] {
+  const key = `${ACCOUNTS_KEY}.priority`;
+  if (!Array.isArray(raw) || !raw.length || !raw.every(item => typeof item === 'string')) throw new Error(`${key} must be a non-empty list of account names`);
+  if (new Set(raw).size !== raw.length) throw new Error(`${key} lists an account twice`);
+  for (const name of raw) {
+    validateAccountName(name);
+    if (models && !(name in models)) throw new Error(`${key} names "${name}", which ${ACCOUNTS_KEY}.models does not list`);
+  }
+  return Object.freeze([...raw]);
+}
+
 /** Claude account rotation settings; anything but `{ "enabled": true }` keeps rotation off. */
 export function parseClaudeAccountSettings(raw: unknown): { claudeAccounts: ClaudeAccountSettings; error?: string } {
   try {
     const input = asObject(raw, 'top level');
     if (!(ACCOUNTS_KEY in input)) return { claudeAccounts: ACCOUNTS_OFF };
     const block = asObject(input[ACCOUNTS_KEY], ACCOUNTS_KEY);
-    for (const key of Object.keys(block)) if (key !== 'enabled' && key !== 'models') throw new Error(`unknown ${ACCOUNTS_KEY} key "${key.slice(0, 40)}"`);
+    for (const key of Object.keys(block)) if (!['enabled', 'models', 'priority'].includes(key)) throw new Error(`unknown ${ACCOUNTS_KEY} key "${key.slice(0, 40)}"`);
     if (typeof block.enabled !== 'boolean') throw new Error(`${ACCOUNTS_KEY}.enabled must be true or false`);
     const models = 'models' in block ? parseAccountModels(block.models) : undefined;
-    return { claudeAccounts: Object.freeze({ enabled: block.enabled, ...(models ? { models } : {}) }) };
+    const priority = 'priority' in block ? parseAccountPriority(block.priority, models) : undefined;
+    return { claudeAccounts: Object.freeze({ enabled: block.enabled, ...(models ? { models } : {}), ...(priority ? { priority } : {}) }) };
   } catch (error) {
     return { claudeAccounts: ACCOUNTS_OFF, error: error instanceof Error ? error.message : 'invalid' };
   }
