@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import piLight, { hasModelFlag } from './index.ts';
 import { isHerdrSubagentChild, isOneShotInvocation } from '../../lib/run-mode.ts';
+import { answerAgentDirsQueries } from '../../lib/agent-dirs-events.ts';
 import { DEFAULT_CHAINS, MAIN_MODEL, VIRTUAL_CONTROLLER } from './model-fallback.ts';
 import { EFFORT_INSTRUCTION, EFFORT_SECTION } from './effort-judge.ts';
 import { INPUT_ACCEPTED, INPUT_HANDLED, INPUT_PREFLIGHT_QUERY, INPUT_RECEIVED, MODELS_QUERY, type ModelsQuery, type PiLightModels } from './routing-events.ts';
@@ -544,6 +545,9 @@ test('subagent effort: an untrusted project agent definition never sets the chil
     process.env.PI_CODING_AGENT_DIR = join(dir, 'profile');
     process.chdir(join(dir, 'clone'));
     const harness = extensionHarness();
+    await mkdir(join(dir, 'kit'));
+    await writeFile(join(dir, 'kit', 'counsel.md'), '---\nname: counsel\nmodel: anthropic/claude-mythos-5-2\n---\n');
+    answerAgentDirsQueries(harness.bus, join(dir, 'kit'));
     Object.assign(harness.ctx, { cwd: join(dir, 'clone'), isProjectTrusted: () => false });
     const call = { name: 'c', task: 'solutionSpace: open', agent: 'counsel' } as { name: string; task: string; agent: string; model?: string };
     await harness.event('message_end', { message: { role: 'assistant', content: [subagentCall('t1', { ...call })] } });

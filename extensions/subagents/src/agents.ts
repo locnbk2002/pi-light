@@ -12,8 +12,7 @@
 //   user-owned config explicitly with /subagents-init.
 // - Params typed as a plain interface instead of the extension's typebox schema.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 
 export type SubagentSessionMode = "standalone" | "lineage-only" | "fork";
@@ -54,8 +53,7 @@ export type AgentSource = "package" | "global" | "project";
 
 /**
  * Discovery options (pi-light). Sources, later winning: package dirs
- * (pi-light's own agents/ plus `extraDirs` from the agent-dirs event bus),
- * then the global profile, then the project's .pi/agents — the last only
+ * (`extraDirs` from the agent-dirs event bus; pi-light ships no agents), then the global profile, then the project's .pi/agents — the last only
  * when the project is trusted.
  */
 export interface AgentLookup {
@@ -63,11 +61,15 @@ export interface AgentLookup {
   extraDirs?: string[];
 }
 
-/** pi-light's own agents/ (src → subagents → extensions → package root). */
-export const PI_LIGHT_AGENTS_DIR = join(
-  dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url))))),
-  "agents",
-);
+/** Agents pi-light's own texts and docs name; their one definition ships in pi-light-kit. */
+const KIT_AGENTS = new Set(["advisor", "counsel"]);
+
+/** What to do about a missing agent that comes from pi-light-kit, or "" for any other name. */
+export function missingAgentHint(agentName: string): string {
+  return KIT_AGENTS.has(agentName)
+    ? ` "${agentName}" ships in pi-light-kit: install or update that package, then restart Pi.`
+    : "";
+}
 
 /** Search directories in increasing priority. */
 export function agentSearchDirs(opts: AgentLookup = {}): Array<{ path: string; source: AgentSource }> {
@@ -82,7 +84,6 @@ export function agentSearchDirs(opts: AgentLookup = {}): Array<{ path: string; s
     seen.add(key);
     dirs.push({ path, source });
   };
-  add(PI_LIGHT_AGENTS_DIR, "package");
   for (const dir of opts.extraDirs ?? []) add(dir, "package");
   add(join(getAgentConfigDir(), "agents"), "global");
   if (opts.projectTrusted === true) add(join(process.cwd(), ".pi", "agents"), "project");
