@@ -549,13 +549,18 @@ describe("index tools: subagents_list", () => {
       "---\nname: hidden\ndisable-model-invocation: true\n---\nBody\n",
     );
 
+    // counsel and advisor come from pi-light-kit, which answers the agent-dirs query.
+    const kit = join(fx.agentDir, "kit-agents");
+    mkdirSync(kit);
+    writeFileSync(join(kit, "counsel.md"), "---\nname: counsel\ndescription: Advice\n---\nBody\n");
+    fake.api.events = { on() {}, emit: (_channel: string, query: any) => query.reply(kit) };
+
     const tool = fake.findTool("subagents_list");
     const result = await tool.execute("t1", {}, undefined, undefined, fx.ctx);
 
     const text = result.content[0].text;
     assert.match(text, /• worker \[anthropic\/claude-sonnet-4-5\] — Implements tasks/);
     assert.ok(!text.includes("hidden"), "disable-model-invocation agents are hidden");
-    // pi-light's own package agents (counsel, advisor) are always listed too.
     const nonPackage = result.details.agents.filter((agent: { source: string }) => agent.source !== "package");
     assert.equal(nonPackage.length, 1);
     assert.match(text, /• counsel \(package\)/);
@@ -822,7 +827,18 @@ describe("index tools: commands", () => {
     assert.equal(result.details.error, "agent not found");
     assert.match(result.content[0].text, /Agent "missing" not found/);
     assert.match(result.content[0].text, /agents\/missing\.md/);
+    assert.doesNotMatch(result.content[0].text, /pi-light-kit/);
     assert.equal(launchCount, 0);
+  });
+
+  it("a missing counsel or advisor is refused with the package to update", async () => {
+    const fake = registerAll();
+    const fx = makeFixture();
+    for (const agent of ["counsel", "advisor"]) {
+      const result = await fake.findTool("subagent").execute("t1", { name: "A", task: "advise", agent }, undefined, undefined, fx.ctx);
+      assert.equal(result.details.error, "agent not found");
+      assert.match(result.content[0].text, new RegExp(`"${agent}" ships in pi-light-kit: install or update that package`));
+    }
   });
 
   it("subagent tool still permits a spawn with no agent", async () => {

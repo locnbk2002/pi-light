@@ -25,6 +25,7 @@ import {
   getAgentConfigDir,
   isSafeAgentName,
   loadAgentDefaults,
+  missingAgentHint,
   type AgentLookup,
 } from "./src/agents.ts";
 import type { ToolCeiling } from "./src/child-env.ts";
@@ -788,7 +789,7 @@ async function executeSubagentSpawn(
   if (params.agent && !agentDefs) {
     const searched = agentSearchDirs(lookup).map(({ path }) => join(path, `${params.agent}.md`));
     return errorResult(
-      `Agent "${params.agent}" not found. Searched ${searched.join(", ")}.`,
+      `Agent "${params.agent}" not found. Searched ${searched.join(", ")}.${missingAgentHint(params.agent)}`,
       "agent not found",
     );
   }
@@ -1326,7 +1327,7 @@ function registerInterruptTool(pi: ExtensionAPI): void {
 
 const LIST_DESCRIPTION =
   "List all available subagent definitions. " +
-  "Scans package agent dirs (pi-light, pi-light-kit), global ~/.pi/agent/agents/ and, in trusted projects, .pi/agents/. " +
+  "Scans package agent dirs (pi-light-kit), global ~/.pi/agent/agents/ and, in trusted projects, .pi/agents/. " +
   "Later sources override earlier ones with the same name (project > global > package).";
 
 function registerListTool(pi: ExtensionAPI): void {
