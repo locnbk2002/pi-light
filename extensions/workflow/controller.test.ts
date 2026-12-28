@@ -78,13 +78,13 @@ test('herdr subagent panes keep their requested model and default to the control
   try {
     process.env.PI_SUBAGENT_ID = 'ab12cd34';
     const virtual = `${VIRTUAL_CONTROLLER.provider}/${VIRTUAL_CONTROLLER.id}`;
-    const unpinned = await run(['--session', 's.jsonl', '@task.md'], { provider: 'openai-codex', id: 'gpt-6.1-sol' });
+    const unpinned = await run(['--session', 's.jsonl', '@task.md'], { provider: 'openai-codex', id: 'gpt-6.2-sol' });
     const events = ['agent_before_settle', 'agent_settled', ...NAMING_EVENTS];
     assert.deepEqual(unpinned, { registered: [virtual], selected: [virtual], thinking: [], events });
     const pinned = await run(['--session', 's.jsonl', '--model', 'openai-codex/gpt-6-astra', '@task.md'], { provider: 'openai-codex', id: 'gpt-6-astra' });
     assert.deepEqual(pinned, { registered: [virtual], selected: [], thinking: [], events }, 'a requested model is never overridden');
     // Explicit level plus an appended agent-definition level: the explicit (inner) level wins.
-    const doubled = await run(['--session', 's.jsonl', '--model', 'openai-codex/gpt-6.1-sol:high:low'], { provider: 'openai-codex', id: 'gpt-6.1-sol' });
+    const doubled = await run(['--session', 's.jsonl', '--model', 'openai-codex/gpt-6.2-sol:high:low'], { provider: 'openai-codex', id: 'gpt-6.2-sol' });
     assert.deepEqual(doubled, { registered: [virtual], selected: [], thinking: ['high'], events });
     const judged = await run(['--model', `${virtual}:xhigh`], { provider: VIRTUAL_CONTROLLER.provider, id: VIRTUAL_CONTROLLER.id });
     assert.deepEqual(judged, { registered: [virtual], selected: [], thinking: [], events }, 'a single suffix is left to Pi');
@@ -227,7 +227,7 @@ test('registered virtual route: limit retry switches with status, continuation s
   assert.deepEqual(await route({ reason: 'retry', failed: { model: physical(OPUS_REF), thinkingLevel: 'medium',
     message: { role: 'assistant', stopReason: 'error', errorMessage: '429 rate_limit_error' } } }),
   { model: physical(SOL_REF), thinkingLevel: 'high' });
-  assert.match(harness.statuses.get('pi-light-model')!, /controller fallback: openai-codex\/gpt-6.1-sol/);
+  assert.match(harness.statuses.get('pi-light-model')!, /controller fallback: openai-codex\/gpt-6.2-sol/);
   assert.ok(harness.notifications.some(text => text.includes('429 rate_limit_error') && text.includes(SOL_REF)));
   assert.deepEqual(await route({ reason: 'continuation', previous: { model: physical(SOL_REF), thinkingLevel: 'low' } }),
     { model: physical(SOL_REF), thinkingLevel: 'low' });
@@ -405,11 +405,11 @@ test('input preflight: a dropped input is announced as handled, for a refused an
 test('models query: pi-light names the controller and its other-family reviewer', async () => {
   const harness = extensionHarness();
   assert.deepEqual(harness.models(), [{ controllerModel: MAIN_MODEL.provider + '/' + MAIN_MODEL.model, controllerFamily: 'anthropic',
-    reviewerModel: 'openai-codex/gpt-6.1-sol' }]);
+    reviewerModel: 'openai-codex/gpt-6.2-sol' }]);
   // Availability is checked against the asking turn's model registry.
-  harness.unavailable.add('openai-codex/gpt-6.1-sol');
+  harness.unavailable.add('openai-codex/gpt-6.2-sol');
   assert.deepEqual(harness.models()[0], { controllerModel: OPUS_REF, controllerFamily: 'anthropic' }, 'no other-family model is available');
-  assert.equal(harness.models({})[0].reviewerModel, 'openai-codex/gpt-6.1-sol', 'without a usable context every configured model counts');
+  assert.equal(harness.models({})[0].reviewerModel, 'openai-codex/gpt-6.2-sol', 'without a usable context every configured model counts');
   // After a fallback route the implementing model is the fallback, reviewed by the other family.
   harness.unavailable.clear();
   const definition = harness.virtualModel();
@@ -451,14 +451,14 @@ test('subagent effort: every call in one message is judged concurrently, then ap
 
 test('subagent effort: explicit suffix and caller model are honored; judge failure falls back to medium', async () => {
   const harness = extensionHarness();
-  const explicit = { name: 'r', task: 'review', model: 'openai-codex/gpt-6.1-sol:high' };
+  const explicit = { name: 'r', task: 'review', model: 'openai-codex/gpt-6.2-sol:high' };
   await harness.event('tool_call', { toolName: 'subagent', toolCallId: 'x1', input: explicit });
-  assert.equal(explicit.model, 'openai-codex/gpt-6.1-sol:high', 'explicit level untouched');
+  assert.equal(explicit.model, 'openai-codex/gpt-6.2-sol:high', 'explicit level untouched');
   assert.equal(harness.judge.calls.length, 0);
   // No message_end first: the hook judges inline, keeping the caller's model as the base.
-  const pinned = { name: 'p', task: 'fix given', model: 'openai-codex/gpt-6.1-sol' };
+  const pinned = { name: 'p', task: 'fix given', model: 'openai-codex/gpt-6.2-sol' };
   await harness.event('tool_call', { toolName: 'subagent', toolCallId: 'x2', input: pinned });
-  assert.equal(pinned.model, 'openai-codex/gpt-6.1-sol:high');
+  assert.equal(pinned.model, 'openai-codex/gpt-6.2-sol:high');
   harness.judge.reply = () => Promise.reject(new Error('provider down'));
   const failed = { name: 'f', task: 'anything' } as { name: string; task: string; model?: string };
   await harness.event('tool_call', { toolName: 'subagent', toolCallId: 'x3', input: failed });
@@ -472,8 +472,8 @@ test('subagent effort: explicit suffix and caller model are honored; judge failu
 test('subagent effort: precedence is decided from the arguments at tool_call, not the cached message_end view', async () => {
   const harness = extensionHarness();
   const calls = [
-    { name: 'a', task: 'solutionSpace: fix given', model: 'openai-codex/gpt-6.1-sol' },
-    { name: 'b', task: 'solutionSpace: fix given', model: 'openai-codex/gpt-6.1-sol' },
+    { name: 'a', task: 'solutionSpace: fix given', model: 'openai-codex/gpt-6.2-sol' },
+    { name: 'b', task: 'solutionSpace: fix given', model: 'openai-codex/gpt-6.2-sol' },
     { name: 'c', task: 'solutionSpace: fix given' },
   ] as Array<{ name: string; task: string; model?: string }>;
   await harness.event('message_end', { message: { role: 'assistant', content: calls.map((input, i) => subagentCall(`m${i}`, { ...input })) } });
@@ -563,7 +563,7 @@ const userRoute = (harness: ReturnType<typeof extensionHarness>) => harness.virt
 test('a /model pick leads the controller list for this session, with the configured list as fallback', async () => {
   const harness = extensionHarness();
   await harness.event('model_select', { model: physical(SOL_REF), previousModel: physical('pi-light/controller'), source: 'set' });
-  assert.match(harness.statuses.get('pi-light-model')!, /controller: openai-codex\/gpt-6.1-sol \(picked for this session\)/);
+  assert.match(harness.statuses.get('pi-light-model')!, /controller: openai-codex\/gpt-6.2-sol \(picked for this session\)/);
   assert.deepEqual(harness.models()[0], { controllerModel: SOL_REF, controllerFamily: 'openai', reviewerModel: OPUS_REF }, 'the kit sees the picked model before any route');
   // The next prompt returns to the virtual controller (its own selection is not a new pick) and routes to the pick.
   (harness.ctx as { model: unknown }).model = physical(SOL_REF);

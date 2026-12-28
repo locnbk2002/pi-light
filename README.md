@@ -127,7 +127,7 @@ Setup never overwrites an existing rule file; it reports when the file differs f
 
 ## Models
 
-The defaults are the controller `anthropic/claude-opus-5-6` with fallback `openai-codex/gpt-6.1-sol`. If a machine is logged in under other provider names, rename them in `~/.pi/agent/pi-light-models.json`:
+The defaults are the controller `anthropic/claude-opus-5-6` with fallback `openai-codex/gpt-6.2-sol`. If a machine is logged in under other provider names, rename them in `~/.pi/agent/pi-light-models.json`:
 
 ```json
 { "providers": { "anthropic": "claude-bridge", "openai-codex": "openai" } }
@@ -135,7 +135,7 @@ The defaults are the controller `anthropic/claude-opus-5-6` with fallback `opena
 
 You can also replace the whole list with the `controller` key. The retired `astra` and `fable` keys are ignored.
 
-To use another controller for one session, pick it with `/model` (or `Ctrl+P`), for example `openai-codex/gpt-6.1-sol` or `anthropic/claude-fable-5-2`. The pick leads the controller list for the rest of the session and the configured list stays behind it as fallback; the status line shows `controller: <model> (picked for this session)`. On the next prompt the session switches back to `pi-light/controller` ("Controller (fallback list)") so provider-limit fallback stays on. To return to the configured order, pick the first configured model (Opus by default). Picking `pi-light/controller` does not clear a pick once a prompt has run, because the session is already on it and Pi reports no change. The pick is never saved: a new or resumed session, a reload and a restart all start on the configured list. The kit's review rule follows the running model, so a GPT controller is reviewed by Opus. Subagents without a model still use the configured list.
+To use another controller for one session, pick it with `/model` (or `Ctrl+P`), for example `openai-codex/gpt-6.2-sol` or `anthropic/claude-fable-5-2`. The pick leads the controller list for the rest of the session and the configured list stays behind it as fallback; the status line shows `controller: <model> (picked for this session)`. On the next prompt the session switches back to `pi-light/controller` ("Controller (fallback list)") so provider-limit fallback stays on. To return to the configured order, pick the first configured model (Opus by default). Picking `pi-light/controller` does not clear a pick once a prompt has run, because the session is already on it and Pi reports no change. The pick is never saved: a new or resumed session, a reload and a restart all start on the configured list. The kit's review rule follows the running model, so a GPT controller is reviewed by Opus. Subagents without a model still use the configured list.
 
 **GPT usage reserve.** Like the Claude accounts' 10% reserve, an `openai-codex` (ChatGPT subscription) controller model keeps 20% of its usage in reserve: once the 5-hour session window or the weekly window is 80% used (or the backend reports a limit), new prompts and retries go to the next model in the controller list, with one notice per reserve entry. Usage comes from the ChatGPT usage endpoint (the one Codex `/status` reads) with Pi's existing Codex login, cached for a minute and checked only at turn boundaries, so a running turn keeps its model. The reserve is soft: when no other controller model is usable, GPT still runs, and an unreadable usage reply never holds GPT back. It applies only to the `openai-codex` provider name.
 

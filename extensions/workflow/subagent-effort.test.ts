@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { buildLaunchPlan, buildResumeLaunchPlan } from '../subagents/src/launch.ts';
 import { CONTROLLER_MODEL, hasThinkingSuffix, innerExplicitLevel, planSubagentEffort } from './subagent-effort.ts';
 
-const SOL = 'openai-codex/gpt-6.1-sol';
+const SOL = 'openai-codex/gpt-6.2-sol';
 
 test('precedence: explicit suffix > agent-definition thinking > judge', () => {
   assert.deepEqual(planSubagentEffort({ model: `${SOL}:high` }), { action: 'keep', source: 'explicit' });

@@ -16,7 +16,7 @@ export const VIRTUAL_CONTROLLER = { provider: 'pi-light', id: 'controller', name
 export const DEFAULT_COOLDOWN_MS = 10 * 60_000;
 
 const ref = (model: { provider: string; model: string }) => `${model.provider}/${model.model}`;
-const SOL = 'openai-codex/gpt-6.1-sol';
+const SOL = 'openai-codex/gpt-6.2-sol';
 export const DEFAULT_CHAINS: ModelChains = Object.freeze({
   controller: Object.freeze([ref(MAIN_MODEL), SOL]),
 });

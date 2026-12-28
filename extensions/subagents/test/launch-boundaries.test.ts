@@ -223,12 +223,12 @@ describe("resume keeps the original run's model", () => {
 
   it("a spawn records its --model argument, thinking level included", () => {
     const plan = buildLaunchPlan(
-      { name: "R", task: "t", agent: "r", model: "openai/gpt-6.1-sol" },
+      { name: "R", task: "t", agent: "r", model: "openai/gpt-6.2-sol" },
       { thinking: "low" },
       planCtx({ id: "eeee5555" }),
     );
-    assert.equal(modelArgOf(plan.piArgv), "openai/gpt-6.1-sol:low");
-    assert.equal(recordOf(plan).model, "openai/gpt-6.1-sol:low");
+    assert.equal(modelArgOf(plan.piArgv), "openai/gpt-6.2-sol:low");
+    assert.equal(recordOf(plan).model, "openai/gpt-6.2-sol:low");
   });
 
   it("a spawn without a model records none", () => {
@@ -238,18 +238,18 @@ describe("resume keeps the original run's model", () => {
   });
 
   it("resume passes the recorded model, and an explicit override wins and is recorded", () => {
-    const record = { version: 1 as const, agent: "r", denyTools: [], tools: ["read"], model: "openai/gpt-6.1-sol:low" };
+    const record = { version: 1 as const, agent: "r", denyTools: [], tools: ["read"], model: "openai/gpt-6.2-sol:low" };
     const kept = buildResumeLaunchPlan({ sessionPath: join(root, "s.jsonl") }, record, planCtx({ id: "abab1212" }));
-    assert.equal(modelArgOf(kept.piArgv), "openai/gpt-6.1-sol:low");
-    assert.equal(recordOf(kept).model, "openai/gpt-6.1-sol:low");
+    assert.equal(modelArgOf(kept.piArgv), "openai/gpt-6.2-sol:low");
+    assert.equal(recordOf(kept).model, "openai/gpt-6.2-sol:low");
 
     const overridden = buildResumeLaunchPlan(
-      { sessionPath: join(root, "s.jsonl"), model: "openai/gpt-6.1-sol:high" },
+      { sessionPath: join(root, "s.jsonl"), model: "openai/gpt-6.2-sol:high" },
       record,
       planCtx({ id: "cdcd3434" }),
     );
-    assert.equal(modelArgOf(overridden.piArgv), "openai/gpt-6.1-sol:high");
-    assert.equal(recordOf(overridden).model, "openai/gpt-6.1-sol:high");
+    assert.equal(modelArgOf(overridden.piArgv), "openai/gpt-6.2-sol:high");
+    assert.equal(recordOf(overridden).model, "openai/gpt-6.2-sol:high");
   });
 
   it("parseLaunchRecord accepts records without a model and rejects a malformed one", () => {
@@ -261,11 +261,11 @@ describe("resume keeps the original run's model", () => {
   it("a model recovered from the session is used for the launch but never recorded", () => {
     const record = { version: 1 as const, agent: "r", denyTools: [], tools: ["read"] };
     const plan = buildResumeLaunchPlan(
-      { sessionPath: join(root, "s.jsonl"), sessionModel: "openai/gpt-6.1-sol:low" },
+      { sessionPath: join(root, "s.jsonl"), sessionModel: "openai/gpt-6.2-sol:low" },
       record,
       planCtx({ id: "efef5656" }),
     );
-    assert.equal(modelArgOf(plan.piArgv), "openai/gpt-6.1-sol:low");
+    assert.equal(modelArgOf(plan.piArgv), "openai/gpt-6.2-sol:low");
     assert.equal(recordOf(plan).model, undefined);
   });
 
@@ -277,15 +277,15 @@ describe("resume keeps the original run's model", () => {
   it("sessionModelArg reads the child's own selection on the active branch", () => {
     const lines = [
       JSON.stringify({ type: "session", version: 3, id: "s" }),
-      entry("model_change", "a", null, { provider: "openai", modelId: "gpt-6.1-sol" }),
+      entry("model_change", "a", null, { provider: "openai", modelId: "gpt-6.2-sol" }),
       entry("thinking_level_change", "b", "a", { thinkingLevel: "low" }),
       // An abandoned branch that switched model and level.
       entry("model_change", "c", "b", { provider: "anthropic", modelId: "claude-opus-5-6" }),
       entry("thinking_level_change", "d", "c", { thinkingLevel: "high" }),
       // The active leaf branches back under the original selection.
-      assistant("e", "b", "openai", "gpt-6.1-sol", "low"),
+      assistant("e", "b", "openai", "gpt-6.2-sol", "low"),
     ];
-    assert.equal(sessionModelArg(lines.join("\n")), "openai/gpt-6.1-sol:low");
+    assert.equal(sessionModelArg(lines.join("\n")), "openai/gpt-6.2-sol:low");
     assert.equal(sessionModelArg(lines.slice(0, 1).join("\n")), undefined);
   });
 
@@ -321,10 +321,10 @@ describe("resume keeps the original run's model", () => {
       child,
       [
         own("c1", "p4", { message: { role: "user", content: [] } }),
-        own("c2", "c1", { message: { role: "assistant", provider: "openai", model: "gpt-6.1-sol", thinkingLevel: "low", content: [] } }),
+        own("c2", "c1", { message: { role: "assistant", provider: "openai", model: "gpt-6.2-sol", thinkingLevel: "low", content: [] } }),
       ].join("\n") + "\n",
     );
-    assert.equal(sessionModelArg(readFileSync(child, "utf8")), "openai/gpt-6.1-sol:low");
+    assert.equal(sessionModelArg(readFileSync(child, "utf8")), "openai/gpt-6.2-sol:low");
   });
 });
 
