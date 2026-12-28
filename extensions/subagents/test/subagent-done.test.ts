@@ -639,9 +639,9 @@ describe("subagent-done + watcher: only a clean stop is a success (fix 8)", () =
 });
 
 describe("subagent-done: settledErrorReason", () => {
-  const errored = [{ role: "user" }, { role: "assistant", stopReason: "error", provider: "openai-codex", model: "gpt-6.1-sol", errorMessage: "usage\n limit reached" }];
+  const errored = [{ role: "user" }, { role: "assistant", stopReason: "error", provider: "openai-codex", model: "gpt-6.2-sol", errorMessage: "usage\n limit reached" }];
   it("names the provider, model and error of a run that settled on an error", () => {
-    assert.equal(settledErrorReason(errored, false), "provider error on openai-codex/gpt-6.1-sol: usage limit reached");
+    assert.equal(settledErrorReason(errored, false), "provider error on openai-codex/gpt-6.2-sol: usage limit reached");
   });
   it("is undefined for a clean, aborted or orchestrating run", () => {
     assert.equal(settledErrorReason([{ role: "assistant", stopReason: "stop" }], false), undefined);

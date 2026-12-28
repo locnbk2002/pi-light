@@ -45,7 +45,7 @@ test('registryUsageFetch calls the usage endpoint with the Codex login', async (
   }) as unknown as typeof fetch;
   const registry = { getApiKeyForProvider: async (provider: string) => provider === 'openai-codex' ? token : undefined,
     find: () => ({ baseUrl: 'https://chatgpt.com/backend-api/' }) } as never;
-  const raw = await registryUsageFetch('openai-codex/gpt-6.1-sol', fetchStub)(registry, new AbortController().signal);
+  const raw = await registryUsageFetch('openai-codex/gpt-6.2-sol', fetchStub)(registry, new AbortController().signal);
   assert.deepEqual(raw, reply(5, 5));
   assert.equal(calls[0].url, 'https://chatgpt.com/backend-api/wham/usage');
   assert.equal(calls[0].headers.authorization, `Bearer ${token}`);
@@ -96,7 +96,7 @@ test('monitor: one deadline covers the whole read, login included; waiters share
 });
 
 test('registryUsageFetch through the monitor: a login that never resolves cannot hold routing past the deadline', async () => {
-  const monitor = new CodexUsageMonitor(registryUsageFetch('openai-codex/gpt-6.1-sol'), Date.now, 60_000, 5);
+  const monitor = new CodexUsageMonitor(registryUsageFetch('openai-codex/gpt-6.2-sol'), Date.now, 60_000, 5);
   const registry = { getApiKeyForProvider: () => new Promise(() => {}), find: () => undefined } as never;
   const started = Date.now();
   assert.equal(await monitor.reserved(registry), undefined);

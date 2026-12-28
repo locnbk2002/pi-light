@@ -15,7 +15,7 @@ const NOW = Date.UTC(2026, 10, 11, 2, 0);
 const TOKENS = { personal: `sk-ant-oat01-${'p'.repeat(86)}-pA`, work: `sk-ant-oat01-${'w'.repeat(86)}-wA`,
   personal2: `sk-ant-oat01-${'q'.repeat(86)}-qA` };
 const OPUS = 'claude-opus-5-6';
-const SOL = 'openai-codex/gpt-6.1-sol';
+const SOL = 'openai-codex/gpt-6.2-sol';
 const REBUILD = Symbol.for('claude-bridge:markRebuildHooks');
 const usageHeaders = (five: number, seven: number, sevenResetHours: number, status = 'allowed') => ({
   'anthropic-ratelimit-unified-status': status, 'anthropic-ratelimit-unified-overage-status': 'rejected',
@@ -968,7 +968,7 @@ test('subagent: requested Fable and Opus use the accounts the config gives them'
 });
 
 test('subagent: a non-Claude model, and a Claude model without any stored account, keep the requested model', async () => {
-  const gpt = { provider: 'openai-codex', id: 'gpt-6.1-sol' };
+  const gpt = { provider: 'openai-codex', id: 'gpt-6.2-sol' };
   const mythos = { provider: BRIDGE_PROVIDER, id: MYTHOS };
   // Every real launch with a requested model carries the flag; without it the child runs on the controller.
   process.argv.push('--model', 'x');
